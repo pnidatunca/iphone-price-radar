@@ -173,9 +173,13 @@ describes each method and what to read with care.
 
 The price model (Phase 3, plan 11) learns from the same offers. `python -m price_radar.model.dataset extract` reads
 the daily offers read-only into a local Parquet file, which is never committed. `python -m price_radar.model.backtest`
-turns them into offer-price pairs, trains the baseline (M0, the segment median) and a log-linear hedonic model (M1),
-and tests them week by week on pairs first seen in the test week. The manual `backtest` workflow does both on GitHub
-Actions and keeps aggregates only. [docs/model.md](docs/model.md) describes the method and the latest results.
+turns them into offer-price pairs, trains the baseline (M0, the segment median), a log-linear hedonic model (M1) and
+gradient boosted trees with monotonic constraints (M2-ns, the production model, without the seller; M2 with it), and
+tests them week by week on pairs first seen in the test week. M2-ns gets conformal intervals for 80% and 95% of new
+pairs, and the deal rule flags a price below the 95% interval and at least 8% below the expected price. On
+12.10-3.12.2026 M2-ns's error on new pairs was 6.9% against the baseline's 7.7%, and the rule listed 1 to 12 deals a
+day. The manual `backtest` workflow runs it on GitHub Actions and keeps aggregates only.
+[docs/model.md](docs/model.md) describes the method and the results.
 
 The Streamlit app in `app/` is the public live view of the marts (plan 13): the Market page shows the day's figures,
 the price index, depreciation by model age and the price of each condition. It reads the marts only, through a

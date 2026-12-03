@@ -83,24 +83,54 @@ the deals a day the rule would list: new deals for new pairs, and for pairs on s
 
 ## Results
 
-Data 12.10-7.11. 2 folds: test weeks 25-31.10 (4,488 training pairs) and 1-7.11 (5,912).
+Data 12.10-3.12.2026, 4 folds: test weeks 6-12.11, 13-19.11, 20-26.11 and 27.11-3.12; 6,262 new pairs in all (backtest
+runs 47073356271 and 47074034335).
 
-| Model | Pairs | MAPE, new | MdAPE, new | MAE, new | MAPE, on sale |
+| Model | MAPE, new | MdAPE, new | MAE, new | Bias, new | MAPE, on sale |
 |---|---|---|---|---|---|
-| M0 | 2,916 | 9.3% | 7.3% | 5,891 TL | 9.3% |
-| M1 | 2,916 | 10.0% | 7.7% | 6,168 TL | 10.6% |
+| M0 | 7.7% | 5.9% | 4,774 TL | +3.6% | 8.8% |
+| M1 | 9.7% | 7.4% | 5,887 TL | | 10.4% |
+| **M2-ns** | **6.9%** | **5.0%** | **4,323 TL** | +1.4% | 7.4% |
+| M2 (seller, analysis only) | 5.3% | 3.6% | 3,253 TL | | 4.7% |
 
-- **M0 is hard to beat.** In the test weeks 99% of new pairs belonged to a segment seen in the 30 days before.
-  M2-ns has to beat it clearly on new pairs (plan 11.6).
-- **No sign of memorisation.** M0 and M1 err about as much on new pairs as on all pairs on sale.
-- **Most of the error is the spread between sellers.** M0 errs least where one seller dominates (Premium+ 6.3%,
-  Plus 6.0%) and most where many sellers offer the same phone (Mükemmel 11.3%). Within a segment the interquartile
-  range of the day's offers is 7-18% (pilot report, A3). A model without the seller (M2-ns, K16) cannot explain that
-  spread, and the cheap end of it is what deal detection looks for.
-- **Thin segments** are harder: M0's MAPE is 11.2% there against 9.0% in dense ones (K30).
-- **Small series are poor:** SE (32 pairs, M0 15.5%) and the e models (6 pairs). M2 will be checked there first.
+- **M2-ns beats M0 on new pairs:** MAPE 10% lower, median error 15% lower, and less biased (the median new pair is
+  priced 1.4% too high against M0's 3.6%: prices fell over the window). It is the production model (plan 11.6).
+- **No sign of memorisation.** M2-ns errs a little more on all pairs on sale than on new ones, not less.
+- **The seller explains about a quarter of M2-ns's error** (M2: 5.3%). Most of the rest is the spread between
+  sellers of the same phone that no feature captures; its cheap end is what deal detection looks for (K16).
+- **Recency weights did not help.** M2-ns-recent (a pair weighs half per 21 days before the cutoff) gave the same MAPE
+  (6.9%), a bias of 1.2% and no steadier coverage. M2-ns stays unweighted.
 
-M1's coefficients on the latest fold (5,912 pairs):
+M2-ns's intervals on new pairs (median width against the expected price):
+
+| Test week | 80%: coverage | 80%: width | 95%: coverage | 95%: width | 95%, thin segments |
+|---|---|---|---|---|---|
+| 6-12.11 | 82.4% | 23.5% | 96.1% | 43.5% | 95.3% |
+| 13-19.11 | 77.7% | 21.4% | 95.8% | 44.5% | 96.4% |
+| 20-26.11 | 71.1% | 20.8% | 95.7% | 41.6% | 96.6% |
+| 27.11-3.12 | 70.1% | 23.2% | 92.3% | 40.5% | 90.7% |
+
+- **The 95% interval, which the deal rule uses, meets its target (92-97%) every week**, thin segments included but
+  for the last week (90.7%, 162 pairs).
+- **The 80% interval falls short in the last two weeks** (target 75-85%). Its bias is small, so the prices did not move
+  as much as they spread: the late-November weeks (Black Friday was on 27.11) widened the gap between sellers beyond
+  what the calibration days had seen. A conformal interval assumes the test week resembles the calibration days; the
+  weekly retraining calibrates on the latest days again, and the coverage is monitored. The valuation page states the
+  measured coverage rather than a nominal 80%.
+
+The deal rule K10 (below the 95% lower bound and at least 8% below the expected price):
+
+| Test week | New deals a day | Deals listed a day | Median discount |
+|---|---|---|---|
+| 6-12.11 | 0.6 | 3.3 | 17.8% |
+| 13-19.11 | 1.1 | 1.1 | 19.3% |
+| 20-26.11 | 4.4 | 8.1 | 14.2% |
+| 27.11-3.12 | 5.3 | 12.0 | 12.6% |
+
+That is within the plan's aim of a few to 20 deals a day (plan 11.7). The rise in late November follows the wider
+spread of the same weeks. Whether the deals are real is measured with precision@20 on hand-labelled deals (plan 11.8).
+
+M1's coefficients on the latest fold of the first backtest (data 12.10-7.11, 5,912 pairs):
 
 | Term | Effect |
 |---|---|
