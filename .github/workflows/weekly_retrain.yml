@@ -1,0 +1,65 @@
+name: weekly-retrain
+
+# The production model's week (plan 12.1-12.3, docs/model.md): the daily offers are read read-only into the runner's
+# temporary directory, a challenger M2-ns is trained on the 83 days before the last 7 and compared with the champion on
+# the pairs first seen in those 7 days, and promoted when it is at least 2% better and its 95% interval covers 92-97%
+# of them (python -m price_radar.model.production). The model file goes to the private DagsHub storage and MLflow,
+# its row to ml.model_versions. The offers never leave the runner.
+#
+# The weekly report (aggregates only) is committed to reports/model/weekly.md, which also keeps the repository active:
+# GitHub turns scheduled workflows off after 60 days without activity in a public repository (plan 12.7).
+
+on:
+  schedule:
+    # Mondays 10:37 Turkey time: after the nightly run (04:47) and the weekly archive (06:37).
+    - cron: "37 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  # Not while the nightly run rebuilds core.fct_offer_daily.
+  group: daily-pipeline
+  cancel-in-progress: false
+
+jobs:
+  retrain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+      DAGSHUB_USER_TOKEN: ${{ secrets.DAGSHUB_USER_TOKEN }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+      MLFLOW_DISABLE_AGENT_HINT: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.2.0
+      - name: Install dependencies
+        run: uv sync --locked --group model
+      - name: Offers
+        run: uv run python -m price_radar.model.dataset extract --out "$RUNNER_TEMP/offers/offer_daily.parquet"
+      - name: Train, compare, promote
+        run: |
+          mkdir -p reports/model
+          uv run python -m price_radar.model.production train "$RUNNER_TEMP/offers/offer_daily.parquet" \
+            --run-id "$RUN_ID" --summary "$RUNNER_TEMP/weekly.md" --annotate --notify always
+          cat "$RUNNER_TEMP/weekly.md" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "# Weekly model report"
+            echo
+            echo "Written by the weekly-retrain workflow on $(date -u +%d.%m.%Y). Aggregates only; see docs/model.md."
+            echo
+            sed 's/^### /## /' "$RUNNER_TEMP/weekly.md"
+          } > reports/model/weekly.md
+      - name: Commit the weekly report
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add reports/model/weekly.md
+          if git diff --cached --quiet; then echo "report unchanged"; exit 0; fi
+          git commit -m "Weekly model report $(date -u +%Y-%m-%d)"
+          git pull --rebase --quiet
+          git push

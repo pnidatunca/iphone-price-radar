@@ -8,14 +8,12 @@ synthetic rows with the real archive code into an in-memory store, then cut them
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from urllib.parse import urlsplit, urlunsplit
 
 import psycopg
 import pytest
+from helpers import fresh_database
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
@@ -165,24 +163,9 @@ def count(conn: psycopg.Connection, table: str, where: str = "true") -> int:
     return conn.execute(f"select count(*) from {table} where {where}").fetchone()[0]
 
 
-@contextmanager
-def fresh_database(name: str) -> Iterator[psycopg.Connection]:
-    """An empty database of its own on the test server, so the dbt tests' database (whose tables CI documents) is left
-    alone; dropped afterwards."""
-    assert urlsplit(TEST_URL).hostname in {"localhost", "127.0.0.1"}, "the retention tests create and drop databases"
-    with psycopg.connect(TEST_URL, autocommit=True) as admin:
-        admin.execute(f"drop database if exists {name} with (force)")
-        admin.execute(f"create database {name}")
-        try:
-            with psycopg.connect(urlunsplit(urlsplit(TEST_URL)._replace(path=f"/{name}")), autocommit=True) as conn:
-                yield conn
-        finally:
-            admin.execute(f"drop database if exists {name} with (force)")
-
-
 @pytest.fixture
 def world():
-    with fresh_database("radar_retention_test") as conn:
+    with fresh_database(TEST_URL, "radar_retention_test") as conn:
         conn.execute(snapshots.DDL)
         insert(conn, "ops.pipeline_runs", [pipeline_run(day) for day in DAYS])
         offers = [offer(day, key) for key, days in LISTED.items() for day in days]
@@ -350,7 +333,7 @@ def test_the_target_must_not_be_the_production_database():
 
 @pytest.fixture
 def target(world):
-    with fresh_database("radar_restore_test") as conn:
+    with fresh_database(TEST_URL, "radar_restore_test") as conn:
         yield conn
 
 

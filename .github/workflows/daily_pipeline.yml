@@ -49,7 +49,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.2.0
       - name: Install dependencies
-        run: uv sync --locked
+        run: uv sync --locked --group model  # the scoring step needs the price model's libraries
       - name: Skip if today's run is already loaded
         id: guard
         # Scheduled runs only; a manual run always crawls. If the database cannot be asked, the crawl runs anyway.
@@ -104,6 +104,16 @@ jobs:
         run: |
           uv run python -m price_radar.transform.runner build --summary "$GITHUB_STEP_SUMMARY" --annotate \
             --notify problems
+      - name: Score
+        # Plan 11.7 and 12.4: the champion (ml.model_versions) prices the day's offers into ml.offer_scores and flags
+        # the deals; its fresh error goes to ops.model_monitoring. Telegram gets the counts and the five largest deals
+        # (no seller); the job summary counts only. Without a champion yet it does nothing.
+        if: always() && steps.guard.outputs.skip != 'true' && steps.transform.outcome == 'success'
+        env:
+          DAGSHUB_USER_TOKEN: ${{ secrets.DAGSHUB_USER_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: uv run python -m price_radar.model.score --summary "$GITHUB_STEP_SUMMARY" --annotate --notify always
       - name: Retention
         # Plan 8.3: only after a clean dbt build, the detail past its retention goes, in whole weeks and only if the
         # weekly archive holds it (price_radar.archive.retention). Until settings retention.delete is true the step

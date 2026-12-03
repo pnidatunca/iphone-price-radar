@@ -178,8 +178,11 @@ gradient boosted trees with monotonic constraints (M2-ns, the production model, 
 tests them week by week on pairs first seen in the test week. M2-ns gets conformal intervals for 80% and 95% of new
 pairs, and the deal rule flags a price below the 95% interval and at least 8% below the expected price. On
 12.10-3.12.2026 M2-ns's error on new pairs was 6.9% against the baseline's 7.7%, and the rule listed 1 to 12 deals a
-day. The manual `backtest` workflow runs it on GitHub Actions and keeps aggregates only.
-[docs/model.md](docs/model.md) describes the method and the results.
+day. The manual `backtest` workflow runs it on GitHub Actions and keeps aggregates only. In production the
+`weekly-retrain` workflow trains a challenger every Monday, compares it with the champion on the last week's new pairs
+and promotes it under a fixed rule (model files in the private DagsHub storage, runs and versions in MLflow, rows in
+`ml.model_versions`); each night the champion scores every offer into `ml.offer_scores`, flags the deals and measures
+its error on the prices first seen that day. [docs/model.md](docs/model.md) describes the method and the results.
 
 The Streamlit app in `app/` is the public live view of the marts (plan 13): the Market page shows the day's figures,
 the price index, depreciation by model age and the price of each condition. It reads the marts only, through a

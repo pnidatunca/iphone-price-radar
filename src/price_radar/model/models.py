@@ -218,6 +218,28 @@ class Boosted:
             raise RuntimeError("fit the model first")
         return np.asarray(self.booster.predict(self.matrix(rows)), dtype="float64")
 
+    def to_dict(self) -> dict[str, Any]:
+        """The fitted model as plain data: its settings, categories and trees in LightGBM's text format (no pickle)."""
+        if self.booster is None:
+            raise RuntimeError("fit the model first")
+        return {
+            "name": self.name,
+            "seller": self.seller,
+            "objective": self.objective,
+            "alpha": self.alpha,
+            "rounds": self.rounds,
+            "half_life_days": self.half_life_days,
+            "categories": self.categories,
+            "booster": self.booster.model_to_string(),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Boosted:
+        model = cls(**{key: data[key] for key in ("name", "seller", "objective", "alpha", "rounds", "half_life_days")})
+        model.categories = {column: list(values) for column, values in data["categories"].items()}
+        model.booster = lgb.Booster(model_str=data["booster"])
+        return model
+
 
 @dataclass
 class ConformalInterval:
@@ -256,6 +278,25 @@ class ConformalInterval:
             raise RuntimeError("fit the interval first")
         lower, upper = self.lower.predict(rows) - self.margin, self.upper.predict(rows) + self.margin
         return np.minimum(lower, upper), np.maximum(lower, upper)
+
+    def to_dict(self) -> dict[str, Any]:
+        if self.lower is None or self.upper is None:
+            raise RuntimeError("fit the interval first")
+        return {
+            "coverage": self.coverage,
+            "rounds": self.rounds,
+            "half_life_days": self.half_life_days,
+            "margin": self.margin,
+            "lower": self.lower.to_dict(),
+            "upper": self.upper.to_dict(),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ConformalInterval:
+        interval = cls(data["coverage"], rounds=data["rounds"], half_life_days=data["half_life_days"])
+        interval.margin = float(data["margin"])
+        interval.lower, interval.upper = Boosted.from_dict(data["lower"]), Boosted.from_dict(data["upper"])
+        return interval
 
 
 MODELS: dict[str, Callable[[], Model]] = {

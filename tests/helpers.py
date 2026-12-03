@@ -9,9 +9,12 @@ makes a network request.
 from __future__ import annotations
 
 import random
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
@@ -67,3 +70,20 @@ class FakeSite:
             now=lambda: NOW,
             **options,
         )
+
+
+@contextmanager
+def fresh_database(url: str, name: str) -> Iterator[Any]:
+    """An empty database of its own on the local test server of `url`, dropped afterwards, so the database of the dbt
+    tests (whose tables CI documents) is left alone."""
+    import psycopg
+
+    assert urlsplit(url).hostname in {"localhost", "127.0.0.1"}, "the tests create and drop databases"
+    with psycopg.connect(url, autocommit=True) as admin:
+        admin.execute(f"drop database if exists {name} with (force)")
+        admin.execute(f"create database {name}")
+        try:
+            with psycopg.connect(urlunsplit(urlsplit(url)._replace(path=f"/{name}")), autocommit=True) as conn:
+                yield conn
+        finally:
+            admin.execute(f"drop database if exists {name} with (force)")

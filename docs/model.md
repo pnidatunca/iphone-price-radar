@@ -5,7 +5,8 @@ age. The production model will flag offers priced clearly below that (deals). Th
 the models built so far and how they are tested, and gives the latest results.
 
 Status (3.12.2026): training set, M0, M1, M2 and M2-ns (LightGBM with monotonic constraints), M2-ns's conformal
-intervals and the deal rule, all in the rolling backtest. Next: daily scoring with the production model.
+intervals and the deal rule, all in the rolling backtest; M2-ns trained weekly, promoted by a champion/challenger rule
+and scoring every offer each night.
 
 ## Training set
 
@@ -80,6 +81,48 @@ In the backtest the bounds train on the first 80% of a fold's training days and 
 width of both intervals for dense and thin segments (K30, target 75-85% and 92-97%), and the deal rule: a price below
 the 95% interval's lower bound and at least 8% below M2-ns's expected price (`model.deal_min_discount`). Its counts are
 the deals a day the rule would list: new deals for new pairs, and for pairs on sale the deals listed on a day.
+
+## In production (plan 12.1-12.4)
+
+**Weekly training** (`weekly-retrain` workflow, Mondays 10:37 Turkey time; `python -m price_radar.model.production
+train`). The last 7 days are the test week. A challenger M2-ns with its 80% and 95% intervals trains on the pairs first
+seen in the 83 days before it, and both it and the champion, trained a week earlier, are scored on the pairs first
+seen in the test week. The challenger is promoted when:
+
+1. its MAPE is at least 2% (relative) below the champion's (`model.promote_min_improvement`), and
+2. its 95% interval covers 92-97% of the new pairs.
+
+The plan also asks the 80% interval to cover 75-85%. That condition is reported but does not decide: in the backtest
+the 80% interval fell to 70% in the weeks around Black Friday while the 95% one, which the deal rule uses, held, and a
+rule that no model meets would freeze the champion. The first model is promoted as there is no champion yet. A
+promoted model is the model that was measured; it is not trained again with the test week.
+
+Every challenger is kept: its trees and intervals as JSON (LightGBM's text format, no pickle) in the private DagsHub
+storage, and a row in `ml.model_versions` with its metrics, the champion's on the same week, the decision, the reason
+and the file's SHA-256. Each training is an MLflow run on the DagsHub repository's tracking server, registered as a
+version of the model `m2-ns`, with the alias `champion` when promoted. M2 is trained on the same week for its metrics
+only; its file would hold seller ids and is not kept. The report, aggregates only, is committed to
+[reports/model/weekly.md](../reports/model/weekly.md), which also keeps the repository active (GitHub turns scheduled
+workflows off after 60 days without activity).
+
+**Nightly scoring** (the `Score` step of `daily-pipeline`; `python -m price_radar.model.score`). The champion prices
+every in-stock offer of the day: expected price and the 80% and 95% bounds in lira at the day's rate, the deal score
+and the deal flag of K10 (outliers are never deals), and a thin-segment note (K30). The rows go to `ml.offer_scores`,
+kept 30 days. Telegram gets the counts and the five largest deals by model, storage and condition, never a seller.
+
+**Monitoring.** The pairs first seen each night are priced before any model trains on them, so the champion's error
+on them (fresh error) is measured, not estimated; it goes to `ops.model_monitoring` with the day's deal counts. An
+alert goes out when the 7-day mean fresh error exceeds 1.5 times the champion's MAPE on its test week, and when a day
+has more than three times the median deals of the 14 days before (and more than 10).
+
+**Rolling back** is moving the champion flag to an earlier version; the next night scores with it:
+
+```sql
+begin;
+update ml.model_versions set champion = false where champion;
+update ml.model_versions set champion = true, promoted_at = now() where version = '20261203-073712';
+commit;
+```
 
 ## Results
 
