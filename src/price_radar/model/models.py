@@ -150,6 +150,18 @@ PARAMS: dict[str, Any] = {
 ROUNDS = 500
 
 
+def recency_weights(
+    train: pd.DataFrame, cutoff: pd.Timestamp | None, half_life_days: float | None
+) -> np.ndarray | None:
+    """Weights halving every `half_life_days` days before the cutoff; None (equal weights) without a half-life."""
+    if half_life_days is None:
+        return None
+    if cutoff is None:
+        raise ValueError("recency weights need the cutoff")
+    days = (cutoff - train["first_seen"]).dt.days.to_numpy(dtype="float64")
+    return np.power(0.5, np.clip(days, 0, None) / half_life_days)
+
+
 @dataclass
 class Boosted:
     """M2-ns (the default) and M2: LightGBM on the pair's features with monotonic constraints (plan 11.4-11.5).
@@ -158,6 +170,9 @@ class Boosted:
     ConformalInterval). LightGBM refuses monotonic constraints with the quantile objective (and with the median's,
     "regression_l1"), so the bounds go without them; the conformal step does not need them. A category the training
     pairs lack (a new colour, an unseen seller) is treated as missing.
+
+    With `half_life_days`, a pair first seen that many days before the cutoff weighs half as much as one seen on it:
+    prices drift (the index fell about 3% a month in November 2026), and recent pairs say more about the next week.
     """
 
     seller: bool = False
@@ -165,6 +180,7 @@ class Boosted:
     objective: str = "regression"
     alpha: float | None = None
     rounds: int = ROUNDS
+    half_life_days: float | None = None
     booster: lgb.Booster | None = None
     categories: dict[str, list[str]] = field(default_factory=dict)
 
@@ -188,7 +204,12 @@ class Boosted:
             params["alpha"] = self.alpha
         else:
             params["monotone_constraints"] = [MONOTONE.get(column, 0) for column in x.columns]
-        data = lgb.Dataset(x, label=train["log_price"].to_numpy(), categorical_feature=list(self.categorical))
+        data = lgb.Dataset(
+            x,
+            label=train["log_price"].to_numpy(),
+            weight=recency_weights(train, cutoff, self.half_life_days),
+            categorical_feature=list(self.categorical),
+        )
         self.booster = lgb.train(params, data, num_boost_round=self.rounds)
         return self
 
@@ -211,6 +232,7 @@ class ConformalInterval:
 
     coverage: float
     rounds: int = ROUNDS
+    half_life_days: float | None = None  # weights of the quantile models, counted back from the calibration's start
     lower: Boosted | None = None
     upper: Boosted | None = None
     margin: float = math.nan
@@ -219,8 +241,10 @@ class ConformalInterval:
         if calibration.empty:
             raise ValueError("the interval needs calibration pairs")
         tail = (1 - self.coverage) / 2
-        self.lower = Boosted(objective="quantile", alpha=tail, rounds=self.rounds).fit(train)
-        self.upper = Boosted(objective="quantile", alpha=1 - tail, rounds=self.rounds).fit(train)
+        start = calibration["first_seen"].min() if self.half_life_days is not None else None
+        bounds = {"objective": "quantile", "rounds": self.rounds, "half_life_days": self.half_life_days}
+        self.lower = Boosted(alpha=tail, **bounds).fit(train, start)
+        self.upper = Boosted(alpha=1 - tail, **bounds).fit(train, start)
         actual = calibration["log_price"].to_numpy(dtype="float64")
         scores = np.maximum(self.lower.predict(calibration) - actual, actual - self.upper.predict(calibration))
         level = min(1.0, math.ceil((len(scores) + 1) * self.coverage) / len(scores))
@@ -238,5 +262,6 @@ MODELS: dict[str, Callable[[], Model]] = {
     "M0": SegmentMedian,
     "M1": LogLinear,
     "M2-ns": Boosted,
+    "M2-ns-recent": partial(Boosted, half_life_days=21.0, name="M2-ns-recent"),  # an experiment
     "M2": partial(Boosted, seller=True, name="M2"),
 }

@@ -333,7 +333,7 @@ def test_m1_prices_an_unseen_condition_as_the_reference():
 def test_errors_are_percentages_of_the_price_and_lira():
     result = backtest.errors(pd.Series([100.0, 200.0]), np.array([110.0, 180.0]), pd.Series([10.0, 10.0]))
 
-    assert result == pytest.approx({"pairs": 2, "mape_pct": 10.0, "mdape_pct": 10.0, "mae_tl": 150.0})
+    assert result == pytest.approx({"pairs": 2, "mape_pct": 10.0, "mdape_pct": 10.0, "mae_tl": 150.0, "bias_pct": 0.0})
 
 
 def test_the_backtest_scores_each_model_on_new_pairs_and_on_all_on_sale():
@@ -482,7 +482,25 @@ def test_a_deal_is_below_the_lower_bound_and_the_minimum_discount():
     expected = np.full(4, 1000.0)
     lower = np.log(np.array([900.0, 960.0, 900.0, 900.0]))
     # 12% below and under the bound: a deal; 5% below though under the bound: not; 30% below: a deal, thin
-    row = backtest.deal_row(fold, "on sale", test, expected, lower, backtest.IntervalSettings())
+    row = backtest.deal_row(fold, "M2-ns", "on sale", test, expected, lower, backtest.IntervalSettings())
     assert (row["deals"], row["thin_deals"]) == (2, 1)
     assert row["deals_per_day"] == pytest.approx(8 / 7)  # the first every day, the third on one day
     assert row["median_score_pct"] == pytest.approx(21.0)
+
+
+def test_recent_pairs_weigh_more_with_a_half_life():
+    cutoff = pd.Timestamp("2026-11-30")
+    train = pd.DataFrame({"first_seen": pd.to_datetime(["2026-11-30", "2026-11-09", "2026-10-19"])})
+    assert models.recency_weights(train, cutoff, 21.0) == pytest.approx([1.0, 0.5, 0.25])
+    assert models.recency_weights(train, cutoff, None) is None
+    with pytest.raises(ValueError, match="cutoff"):
+        models.recency_weights(train, None, 21.0)
+    # a market whose prices fell 10% three weeks ago: the weighted model sits closer to today's level
+    pairs = boosted_pairs(30, seed=21).sample(1200, replace=True, random_state=21).reset_index(drop=True)
+    pairs["first_seen"] = cutoff - pd.to_timedelta(np.random.default_rng(21).integers(1, 60, len(pairs)), unit="D")
+    old = pairs["first_seen"] < cutoff - pd.Timedelta(days=21)
+    pairs.loc[old, "log_price"] += 0.10
+    today = pairs[~old].iloc[:50]
+    plain = models.Boosted().fit(pairs, cutoff).predict(today) - today["log_price"]
+    recent = models.Boosted(half_life_days=7.0).fit(pairs, cutoff).predict(today) - today["log_price"]
+    assert abs(np.median(recent)) < abs(np.median(plain))

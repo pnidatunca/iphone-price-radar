@@ -43,7 +43,8 @@ MIN_TRAIN_DAYS = 10  # more than a week, so most segments are seen (98.7% of new
 NEW, ON_SALE = "new", "on sale"
 BREAKDOWNS = {"series": "series", "condition": "condition_raw", "segment": "density"}
 DEFAULT_MODELS = ("M0", "M1", "M2-ns", "M2")
-INTERVAL_MODEL = "M2-ns"  # the production model (K16): its intervals and deals are tested
+# The production model (K16) and its experiments without the seller: their intervals and deals are tested.
+INTERVAL_MODELS = ("M2-ns", "M2-ns-recent")
 
 
 class BacktestError(RuntimeError):
@@ -93,15 +94,18 @@ def make_folds(
 
 
 def errors(actual_usd: pd.Series, predicted_usd: np.ndarray, usd_try: pd.Series) -> dict[str, float]:
-    """MAPE, the median absolute percentage error and the mean absolute error in lira (plan 11.6)."""
+    """MAPE, the median absolute percentage error, the mean absolute error in lira (plan 11.6) and the bias: the
+    median signed percentage error, above zero when the model prices too high."""
     actual = actual_usd.to_numpy(dtype="float64")
-    gap = np.abs(np.asarray(predicted_usd, dtype="float64") - actual)
+    signed = np.asarray(predicted_usd, dtype="float64") - actual
+    gap = np.abs(signed)
     ape = gap / actual
     return {
         "pairs": len(actual),
         "mape_pct": 100 * float(ape.mean()),
         "mdape_pct": 100 * float(np.median(ape)),
         "mae_tl": float((gap * usd_try.to_numpy(dtype="float64")).mean()),
+        "bias_pct": 100 * float(np.median(signed / actual)),
     }
 
 
@@ -147,6 +151,7 @@ def split_calibration(train: pd.DataFrame, test_start: pd.Timestamp, share: floa
 
 def interval_rows(
     fold: Fold,
+    model: str,
     rows: str,
     test: pd.DataFrame,
     expected: np.ndarray,
@@ -166,6 +171,7 @@ def interval_rows(
             records.append(
                 {
                     "fold": fold.number,
+                    "model": model,
                     "coverage_target_pct": round(100 * coverage),
                     "rows": rows,
                     "segment": group,
@@ -178,7 +184,13 @@ def interval_rows(
 
 
 def deal_row(
-    fold: Fold, rows: str, test: pd.DataFrame, expected: np.ndarray, lower: np.ndarray, rule: IntervalSettings
+    fold: Fold,
+    model: str,
+    rows: str,
+    test: pd.DataFrame,
+    expected: np.ndarray,
+    lower: np.ndarray,
+    rule: IntervalSettings,
 ) -> dict[str, object]:
     """K10 on one test set: below the interval's lower bound and at least the minimum discount below the expected
     price. For new pairs the deals a day are new deals; for pairs on sale, the deals listed on a day, averaged."""
@@ -193,6 +205,7 @@ def deal_row(
         per_day = np.mean([(deal & (seen <= day) & (last >= day)).sum() for day in days.to_numpy()])
     return {
         "fold": fold.number,
+        "model": model,
         "rows": rows,
         "pairs": len(test),
         "deals": int(deal.sum()),
@@ -219,15 +232,17 @@ def backtest(
     by_fold, scored, fallback, interval_records, deal_records = [], [], [], [], []
     coefficients = pd.DataFrame()
     for fold in made:
-        expected: dict[str, np.ndarray] = {}
+        expected: dict[tuple[str, str], np.ndarray] = {}
+        weights: dict[str, float | None] = {}
         for name in models:
             model = MODELS[name]().fit(fold.train, fold.test_start)
             for rows, test in ((NEW, fold.new), (ON_SALE, fold.on_sale)):
                 if test.empty:
                     continue
                 predicted = np.exp(model.predict(test))
-                if name == INTERVAL_MODEL:
-                    expected[rows] = predicted
+                if name in INTERVAL_MODELS:
+                    expected[name, rows] = predicted
+                    weights[name] = getattr(model, "half_life_days", None)
                 by_fold.append(
                     {
                         "fold": fold.number,
@@ -251,15 +266,17 @@ def backtest(
                 coefficients = model.coefficients()
         if expected:
             fit_part, calibration = split_calibration(fold.train, fold.test_start, intervals.calibration_share)
-            for coverage in intervals.coverages:
-                interval = ConformalInterval(coverage).fit(fit_part, calibration)
-                for rows, test in ((NEW, fold.new), (ON_SALE, fold.on_sale)):
-                    if rows not in expected:
-                        continue
-                    lower, upper = interval.predict(test)
-                    interval_records += interval_rows(fold, rows, test, expected[rows], coverage, lower, upper)
-                    if coverage == intervals.deal_coverage:
-                        deal_records.append(deal_row(fold, rows, test, expected[rows], lower, intervals))
+            for name, half_life in weights.items():
+                for coverage in intervals.coverages:
+                    interval = ConformalInterval(coverage, half_life_days=half_life).fit(fit_part, calibration)
+                    for rows, test in ((NEW, fold.new), (ON_SALE, fold.on_sale)):
+                        if (name, rows) not in expected:
+                            continue
+                        point = expected[name, rows]
+                        lower, upper = interval.predict(test)
+                        interval_records += interval_rows(fold, name, rows, test, point, coverage, lower, upper)
+                        if coverage == intervals.deal_coverage:
+                            deal_records.append(deal_row(fold, name, rows, test, point, lower, intervals))
     all_scored = pd.concat(scored, ignore_index=True)
     all_scored["density"] = np.where(all_scored["thin"].fillna(True), "thin", "dense")
     return Result(
@@ -305,6 +322,7 @@ ROUNDING = {
     "mdape_pct": 1,
     "share_pct": 1,
     "mae_tl": 0,
+    "bias_pct": 1,
     "coefficient": 4,
     "effect_pct": 1,
     "coverage_pct": 1,
