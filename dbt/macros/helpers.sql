@@ -14,14 +14,15 @@
 {%- endmacro %}
 
 {#- One fingerprint per platform of all the price index's baskets: price_index stores it on every row and writes all
-    its days again when it changes, and a test requires that every stored row carries the current one. -#}
+    its days again when it changes, and a test requires that every stored row carries the current one. Segment ids are
+    ordered byte by byte (collate "C"), so the fingerprint does not depend on the server's locale. -#}
 {% macro index_basket_checksums() -%}
     select
         platform,
         md5(string_agg(
             to_char(basket_start, 'YYYY-MM-DD') || ':' || segment_id || ':' || weight || ':' || ref_price_tl || ':'
                 || ref_price_usd,
-            '|' order by basket_start, segment_id
+            '|' order by basket_start, segment_id collate "C"
         )) as basket_checksum
     from {{ ref('price_index_basket') }}
     group by platform

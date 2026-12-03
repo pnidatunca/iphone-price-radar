@@ -393,8 +393,8 @@ def test_a_file_that_is_not_the_recorded_one_stops_the_restore(world, target):
 @needs_db
 def test_the_comparison_counts_rows_and_columns_without_values(world, target):
     conn, _ = world
-    rows = [(date(2026, 11, n), "getmobil", 100.0 - n) for n in range(1, 6)]
-    rebuilt = [*rows[:3], (date(2026, 11, 4), "getmobil", 1.0), (date(2026, 11, 7), "getmobil", 9.0)]
+    rows = [(date(2026, 11, n), "getmobil", 100.0 - n) for n in range(1, 11)]
+    rebuilt = [rows[0], (date(2026, 11, 2), "getmobil", 1.0), *rows[2:9], (date(2026, 11, 12), "getmobil", 9.0)]
     for db, values in ((conn, rows), (target, rebuilt)):
         db.execute("create schema if not exists marts")
         db.execute("drop table if exists marts.price_index")
@@ -406,9 +406,11 @@ def test_the_comparison_counts_rows_and_columns_without_values(world, target):
             cur.executemany(
                 "insert into marts.price_index (snapshot_date, platform, index_tl) values (%s, %s, %s)", values
             )
-    difference = restore.compare_table(conn, target, "marts.price_index")
-    # 5.11 only in production and 7.11 only in the target: the days both hold are compared
-    assert (difference.production_rows, difference.target_rows) == (4, 4)
+    difference = restore.compare_table(conn, target, "marts.price_index", settle_days=3)
+    # 10.11 only in production and 12.11 only in the target; of the days both hold (1-9.11), the last three may still
+    # be computed again: 1-5.11 are compared
+    assert (difference.production_rows, difference.target_rows) == (5, 5)
     assert (difference.only_production, difference.only_target, difference.differing) == (0, 0, 1)
     assert difference.columns == {"index_tl": 1} and not difference.same
     assert "index_tl (1)" in restore.compare_markdown([difference])
+    assert restore.lookback_days() == 3

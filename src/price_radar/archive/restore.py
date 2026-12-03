@@ -14,8 +14,10 @@ target holds the whole history, and ref.fx_rates is copied as a whole. dbt then 
     NEON_DATABASE_URL=<target> uv run python -m price_radar.transform.runner build
 
 ``compare``: every mart of the target against production's, row by row on its key, leaving out the computed_at and
-updated_at stamps and the days only one of them holds. It prints counts and column names only, never a value: the
-marts hold seller keys. It exits 1 when a mart differs.
+updated_at stamps. Only settled days are compared: those both databases hold, before the last ``lookback_days``
+(dbt/dbt_project.yml), which the nightly run still computes again (a later run may add offers, and a day's dollar
+prices are final only once its TCMB rate is). It prints counts and column names only, never a value: the marts hold
+seller keys. It exits 1 when a mart differs.
 
 Both commands only read production, and refuse a target that is the production database. Messages name tables,
 weeks and counts only; neither URL is printed.
@@ -31,13 +33,14 @@ import sys
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
 import psycopg
 import pyarrow as pa
 import pyarrow.parquet as pq
+import yaml
 from psycopg.conninfo import conninfo_to_dict
 
 from price_radar.archive.parquet_export import (
@@ -57,7 +60,7 @@ from price_radar.archive.parquet_export import (
     secret_parts,
 )
 from price_radar.archive.parquet_export import Database as ArchiveDatabase
-from price_radar.config import database_url, load_settings, secret
+from price_radar.config import REPO_ROOT, database_url, load_settings, secret
 from price_radar.storage import fx_rates, snapshots
 
 log = logging.getLogger(__name__)
@@ -74,6 +77,13 @@ MARTS = {
     "marts.price_index_basket": ("platform", "basket_start", "segment_id"),
 }
 STAMPS = {"computed_at", "updated_at"}
+DBT_PROJECT = REPO_ROOT / "dbt" / "dbt_project.yml"
+
+
+def lookback_days() -> int:
+    """The days each nightly run computes again (dbt var lookback_days)."""
+    with DBT_PROJECT.open(encoding="utf-8") as f:
+        return int(yaml.safe_load(f)["vars"]["lookback_days"])
 
 
 @dataclass
@@ -215,17 +225,20 @@ def _equal(first: Any, second: Any) -> bool:
     return first == second
 
 
-def compare_table(production: psycopg.Connection, target: psycopg.Connection, table: str) -> Difference:
+def compare_table(
+    production: psycopg.Connection, target: psycopg.Connection, table: str, *, settle_days: int = 3
+) -> Difference:
     key = MARTS[table]
     names, ours = _rows(production, table, key)
     target_names, theirs = _rows(target, table, key)
     if names != target_names:
         raise ArchiveError(f"{table}: the columns differ between production and the target")
-    if "snapshot_date" in key:  # the days both hold: production may have run a newer night meanwhile
+    if "snapshot_date" in key:  # settled days: both hold them and no nightly run computes them again
         day = key.index("snapshot_date")
         common = {k[day] for k in ours} & {k[day] for k in theirs}
-        ours = {k: v for k, v in ours.items() if k[day] in common}
-        theirs = {k: v for k, v in theirs.items() if k[day] in common}
+        settled = {d for d in common if d < max(common) - timedelta(days=settle_days)} if common else set()
+        ours = {k: v for k, v in ours.items() if k[day] in settled}
+        theirs = {k: v for k, v in theirs.items() if k[day] in settled}
     columns: Counter[str] = Counter()
     differing = 0
     for k in ours.keys() & theirs.keys():
@@ -296,7 +309,8 @@ def main(argv: list[str] | None = None) -> int:
                 summary, failed = load_markdown(loaded), False
                 notice = f"{len(loaded.weeks)} weeks, {sum(loaded.archived.values()):,} archived rows loaded"
             else:
-                differences = [compare_table(production, target, table) for table in MARTS]
+                settle = lookback_days()
+                differences = [compare_table(production, target, t, settle_days=settle) for t in MARTS]
                 summary, failed = compare_markdown(differences), not all(d.same for d in differences)
                 notice = "; ".join(
                     f"{d.table}: {'same' if d.same else 'differs'} ({d.production_rows:,} rows)" for d in differences

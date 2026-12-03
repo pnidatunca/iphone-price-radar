@@ -81,7 +81,8 @@ test of this procedure.
    NEON_DATABASE_URL="$SCRATCH_URL" uv run python -m price_radar.transform.runner build
    ```
 
-3. **Compare** its marts with production's (counts and column names only):
+3. **Compare** its marts with production's, on the settled days (before the last three, which the nightly run
+   still computes again), in counts and column names only:
 
    ```bash
    uv run python -m price_radar.archive.restore compare --target "$SCRATCH_URL"
