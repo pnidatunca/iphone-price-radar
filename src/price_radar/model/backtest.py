@@ -407,7 +407,10 @@ def main(argv: Iterable[str] | None = None) -> int:
     if args.summary:
         with args.summary.open("a", encoding="utf-8") as handle:
             handle.write(page + "\n")
-    print(table_markdown(result.pooled))
+    # the log too holds the headline tables, for networks that cannot download the artifact
+    for frame in (result.pooled, result.intervals, result.deals):
+        if not frame.empty:
+            print(table_markdown(frame), end="\n\n")
     print(f"wrote the backtest of {len(result.folds['fold'].unique())} folds to {args.out}")
     return 0
 
