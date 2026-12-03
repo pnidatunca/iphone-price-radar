@@ -4,8 +4,8 @@ The price model of Phase 3 (plan 11) estimates what an offer should cost from wh
 age. The production model will flag offers priced clearly below that (deals). This page describes the training set,
 the models built so far and how they are tested, and gives the latest results.
 
-Status (7.11.2026): training set, M0, M1 and the rolling backtest. Next: M2 and M2-ns (LightGBM with monotonic
-constraints), conformal intervals, then the deal rule.
+Status (3.12.2026): training set, M0, M1, M2 and M2-ns (LightGBM with monotonic constraints), M2-ns's conformal
+intervals and the deal rule, all in the rolling backtest. Next: daily scoring with the production model.
 
 ## Training set
 
@@ -31,8 +31,14 @@ it. `data/` and `*.parquet` are never committed (K12), and no workflow uploads t
 |---|---|---|
 | M0 | Baseline: the median log price of the segment's pairs first seen in the 30 days before the test week. A segment without any falls back to its earlier pairs, then to the device (model and storage, any condition), the model, all pairs | Done |
 | M1 | Log-linear hedonic model, least squares: age, log US launch price, log2 storage, Pro, condition (against Mükemmel), eSIM | Done |
-| M2 | LightGBM with monotonic constraints, seller included; for seller premiums only | Next |
-| M2-ns | M2 without the seller: the production model for valuations and deals (K16) | Next |
+| M2-ns | LightGBM with monotonic constraints, without the seller: the production model for valuations and deals (K16) | Done |
+| M2 | M2-ns with the seller as a feature; for seller premiums only | Done |
+
+M2-ns reads generation, storage, age, the US launch price, the series, the condition, the SIM type and the colour.
+It may not price a phone higher for being older, nor lower for more storage or a dearer launch price, all else equal
+(monotonic constraints, plan 11.4). The condition is a category: Getmobil's Premium+, Mükemmel and Premium share one
+level of the common scale but not one price. `M2-ns-L1` fits the median log price instead of the mean, an experiment
+of the backtest.
 
 M1 is for coefficients one can read, not for prediction. Dummies for every series predict a little better (MAPE 9.2%
 against 9.7% on 1-7.11) but carry the same information as the launch price, which turns the launch price coefficient
@@ -61,6 +67,20 @@ uv sync --group model
 uv run python -m price_radar.model.dataset extract   # needs NEON_DATABASE_URL
 uv run python -m price_radar.model.backtest
 ```
+
+## Intervals and deals (plan 11.7, K10)
+
+`ConformalInterval` gives M2-ns an interval for 80% of new pairs (valuations) and one for 95% (deals). Two quantile
+LightGBM models give a lower and an upper bound; on a calibration set they never saw, the bounds are widened by the
+score that the share asked for of calibration pairs do not exceed (conformalised quantile regression). Coverage on new
+pairs then holds whatever the quantile models' quality, as long as new pairs resemble the calibration pairs. LightGBM
+refuses monotonic constraints with the quantile objective, so the bounds go without them.
+
+In the backtest the bounds train on the first 80% of a fold's training days and calibrate on the last 20%
+(`model.calibration_share`); M2-ns itself trains on all of them. Each test week reports the coverage and the median
+width of both intervals for dense and thin segments (K30, target 75-85% and 92-97%), and the deal rule: a price below
+the 95% interval's lower bound and at least 8% below M2-ns's expected price (`model.deal_min_discount`). Its counts are
+the deals a day the rule would list: new deals for new pairs, and for pairs on sale the deals listed on a day.
 
 ## Results
 

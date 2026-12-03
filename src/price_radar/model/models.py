@@ -1,15 +1,21 @@
-"""The models of plan 11.5 that need no extra library: M0, the baseline, and M1, the log-linear hedonic model.
+"""The price models of plan 11.5 and the intervals of plan 11.7.
 
-Both learn from offer-price pairs (price_radar.model.dataset) and predict the log of a pair's dollar price (plan
-11.2). M2 and M2-ns, the LightGBM models, come next.
+All learn from offer-price pairs (price_radar.model.dataset) and predict the log of a pair's dollar price (plan 11.2):
+M0, the baseline (segment medians); M1, the log-linear hedonic model, for coefficients one can read; M2-ns, gradient
+boosted trees (LightGBM) with monotonic constraints, the production model (K16); and M2, the same with the seller, for
+seller premiums only. ConformalInterval puts an interval around a price: quantile models of M2-ns's form, widened on a
+calibration set until the share asked for of pairs falls inside (conformalised quantile regression).
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Protocol
+from functools import partial
+from typing import Any, Protocol
 
+import lightgbm as lgb
 import numpy as np
 import pandas as pd
 
@@ -121,4 +127,117 @@ class LogLinear:
         return frame
 
 
-MODELS: dict[str, type] = {"M0": SegmentMedian, "M1": LogLinear}
+# M2-ns's features (plan 11.4). Trees need no log: age in years, storage and the US launch price as they are. The
+# constraints keep what is known from being unlearned on thin data: an older phone is not dearer, nor is one with more
+# storage or a dearer launch price, all else equal. The condition is a category, not the common scale: Getmobil's
+# Premium+, Mükemmel and Premium share one level (ref.condition_map) but differ in price. Generation is left free.
+NUMERIC = ("generation", "storage_gb", "age_years", "us_launch_price_usd")
+CATEGORICAL = ("series", "condition_raw", "sim_type", "color")
+SELLER = "seller_id"  # M2 only (K16)
+MONOTONE = {"storage_gb": 1, "age_years": -1, "us_launch_price_usd": 1}
+PARAMS: dict[str, Any] = {
+    "learning_rate": 0.05,
+    "num_leaves": 31,
+    "min_data_in_leaf": 20,
+    "lambda_l2": 1.0,
+    "cat_smooth": 10.0,
+    "seed": 7,
+    "deterministic": True,
+    "force_row_wise": True,
+    "num_threads": 1,
+    "verbosity": -1,
+}
+ROUNDS = 500
+
+
+@dataclass
+class Boosted:
+    """M2-ns (the default) and M2: LightGBM on the pair's features with monotonic constraints (plan 11.4-11.5).
+
+    `objective` is LightGBM's: "regression" fits the mean log price, "regression_l1" its median, "quantile" the
+    quantile `alpha` (the bounds of ConformalInterval). LightGBM refuses monotonic constraints with the quantile
+    objective, so the bounds go without them; the conformal step does not need them. A category the training pairs
+    lack (a new colour, an unseen seller) is treated as missing.
+    """
+
+    seller: bool = False
+    name: str = "M2-ns"
+    objective: str = "regression"
+    alpha: float | None = None
+    rounds: int = ROUNDS
+    booster: lgb.Booster | None = None
+    categories: dict[str, list[str]] = field(default_factory=dict)
+
+    @property
+    def categorical(self) -> tuple[str, ...]:
+        return (*CATEGORICAL, SELLER) if self.seller else CATEGORICAL
+
+    def matrix(self, rows: pd.DataFrame) -> pd.DataFrame:
+        x = rows.loc[:, list(NUMERIC)].astype("float64")
+        for column in self.categorical:
+            values = rows[column].astype("object")
+            known = values.where(values.isin(self.categories[column]))  # an unseen category becomes missing
+            x[column] = pd.Categorical(known, categories=self.categories[column])
+        return x
+
+    def fit(self, train: pd.DataFrame, cutoff: pd.Timestamp | None = None) -> Boosted:
+        self.categories = {c: sorted(train[c].dropna().astype("object").unique()) for c in self.categorical}
+        x = self.matrix(train)
+        params: dict[str, Any] = {**PARAMS, "objective": self.objective}
+        if self.objective == "quantile":
+            params["alpha"] = self.alpha
+        else:
+            params["monotone_constraints"] = [MONOTONE.get(column, 0) for column in x.columns]
+        data = lgb.Dataset(x, label=train["log_price"].to_numpy(), categorical_feature=list(self.categorical))
+        self.booster = lgb.train(params, data, num_boost_round=self.rounds)
+        return self
+
+    def predict(self, rows: pd.DataFrame) -> np.ndarray:
+        if self.booster is None:
+            raise RuntimeError("fit the model first")
+        return np.asarray(self.booster.predict(self.matrix(rows)), dtype="float64")
+
+
+@dataclass
+class ConformalInterval:
+    """An interval for the log price that holds a share `coverage` of new pairs (plan 11.7, CQR).
+
+    Two quantile models of M2-ns's form give a lower and an upper bound ((1 - coverage) / 2 on each side). On a
+    calibration set the models never saw, each pair's score is how far it falls outside its bounds (negative when
+    inside); the bounds are widened by the score that ceil((n + 1) * coverage) of the n scores do not exceed. That
+    keeps coverage on new pairs at least `coverage` whenever they are exchangeable with the calibration pairs, however
+    good or bad the quantile models are.
+    """
+
+    coverage: float
+    rounds: int = ROUNDS
+    lower: Boosted | None = None
+    upper: Boosted | None = None
+    margin: float = math.nan
+
+    def fit(self, train: pd.DataFrame, calibration: pd.DataFrame) -> ConformalInterval:
+        if calibration.empty:
+            raise ValueError("the interval needs calibration pairs")
+        tail = (1 - self.coverage) / 2
+        self.lower = Boosted(objective="quantile", alpha=tail, rounds=self.rounds).fit(train)
+        self.upper = Boosted(objective="quantile", alpha=1 - tail, rounds=self.rounds).fit(train)
+        actual = calibration["log_price"].to_numpy(dtype="float64")
+        scores = np.maximum(self.lower.predict(calibration) - actual, actual - self.upper.predict(calibration))
+        level = min(1.0, math.ceil((len(scores) + 1) * self.coverage) / len(scores))
+        self.margin = float(np.quantile(scores, level, method="higher"))
+        return self
+
+    def predict(self, rows: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+        if self.lower is None or self.upper is None:
+            raise RuntimeError("fit the interval first")
+        lower, upper = self.lower.predict(rows) - self.margin, self.upper.predict(rows) + self.margin
+        return np.minimum(lower, upper), np.maximum(lower, upper)
+
+
+MODELS: dict[str, Callable[[], Model]] = {
+    "M0": SegmentMedian,
+    "M1": LogLinear,
+    "M2-ns": Boosted,
+    "M2-ns-L1": partial(Boosted, objective="regression_l1", name="M2-ns-L1"),  # the median: an experiment
+    "M2": partial(Boosted, seller=True, name="M2"),
+}

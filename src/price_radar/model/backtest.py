@@ -8,9 +8,16 @@ test week is scored twice: on the pairs first seen in it ("new", the measure tha
 sale in it ("on sale"), which includes pairs the model trained on. A large gap between the two means the model
 memorises offers. Outliers are left out of training and testing (plan 11.3).
 
+M2-ns also gets its intervals (plan 11.7): conformal intervals for 80% and 95% of new pairs, fitted on the first 80%
+of the fold's training days and calibrated on the rest (settings model.calibration_share), with their coverage and
+width on the test week by segment density (K30). The deal rule K10 is applied to the test week: a price below the 95%
+interval's lower bound and at least deal_min_discount below M2-ns's expected price. Its counts tell how many deals a
+day the rule would list.
+
 DIR (default data/model/backtest) gets the errors by fold, pooled over the folds and broken down by series,
-condition and segment density, M0's fallback levels and M1's coefficients, as CSV files and one Markdown page. They
-hold aggregates only: a table with a column that identifies a seller or an offer is refused (K22).
+condition and segment density, M0's fallback levels, M1's coefficients, the intervals and the deals, as CSV files and
+one Markdown page. They hold aggregates only: a table with a column that identifies a seller or an offer is refused
+(K22).
 """
 
 from __future__ import annotations
@@ -18,7 +25,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -26,7 +33,7 @@ import pandas as pd
 
 from price_radar.analysis.run import IDENTIFYING
 from price_radar.model import dataset
-from price_radar.model.models import MODELS, LogLinear, SegmentMedian
+from price_radar.model.models import MODELS, ConformalInterval, LogLinear, SegmentMedian
 
 DEFAULT_OUT = Path("data/model/backtest")
 FOLDS = 3
@@ -35,6 +42,8 @@ TRAIN_DAYS = 83  # the 90-day window less the test week
 MIN_TRAIN_DAYS = 10  # more than a week, so most segments are seen (98.7% of new pairs after 13 days, 25-31.10)
 NEW, ON_SALE = "new", "on sale"
 BREAKDOWNS = {"series": "series", "condition": "condition_raw", "segment": "density"}
+DEFAULT_MODELS = ("M0", "M1", "M2-ns", "M2")
+INTERVAL_MODEL = "M2-ns"  # the production model (K16): its intervals and deals are tested
 
 
 class BacktestError(RuntimeError):
@@ -103,32 +112,122 @@ class Result:
     breakdown: pd.DataFrame
     fallback: pd.DataFrame
     coefficients: pd.DataFrame
+    intervals: pd.DataFrame = field(default_factory=pd.DataFrame)
+    deals: pd.DataFrame = field(default_factory=pd.DataFrame)
 
     def tables(self) -> dict[str, pd.DataFrame]:
         return {
             "pooled": self.pooled,
             "folds": self.folds,
             "breakdown": self.breakdown,
+            "intervals": self.intervals,
+            "deals": self.deals,
             "m0_fallback": self.fallback,
             "m1_coefficients": self.coefficients,
         }
 
 
-def backtest(pairs: pd.DataFrame, models: Sequence[str] = tuple(MODELS), folds: int = FOLDS, **fold_args) -> Result:
+@dataclass(frozen=True)
+class IntervalSettings:
+    """Plan 11.7 and K10, from settings model: the coverages, the calibration share and the deal rule."""
+
+    coverages: tuple[float, ...] = (0.80, 0.95)
+    calibration_share: float = 0.2
+    deal_coverage: float = 0.95
+    deal_min_discount: float = 0.08
+
+
+def split_calibration(train: pd.DataFrame, test_start: pd.Timestamp, share: float) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The training pairs of the first (1 - share) of the days before the test week, and the calibration pairs of the
+    rest: each pair is in the part it was first seen in, so none is in both (K15)."""
+    days = (test_start - train["first_seen"].min()).days
+    start = test_start - pd.Timedelta(days=max(1, round(share * days)))
+    return train[train["first_seen"] < start], train[train["first_seen"] >= start]
+
+
+def interval_rows(
+    fold: Fold,
+    rows: str,
+    test: pd.DataFrame,
+    expected: np.ndarray,
+    coverage: float,
+    lower: np.ndarray,
+    upper: np.ndarray,
+) -> list[dict[str, object]]:
+    """Coverage and median width (against the expected price) of one interval on one test set, by segment density."""
+    actual = test["log_price"].to_numpy(dtype="float64")
+    inside = (lower <= actual) & (actual <= upper)
+    width = (np.exp(upper) - np.exp(lower)) / expected
+    density = np.where(test["thin"].fillna(True), "thin", "dense")
+    records = []
+    for group in ("all", "dense", "thin"):
+        mask = np.ones(len(test), dtype=bool) if group == "all" else density == group
+        if mask.any():
+            records.append(
+                {
+                    "fold": fold.number,
+                    "coverage_target_pct": round(100 * coverage),
+                    "rows": rows,
+                    "segment": group,
+                    "pairs": int(mask.sum()),
+                    "coverage_pct": 100 * float(inside[mask].mean()),
+                    "width_pct": 100 * float(np.median(width[mask])),
+                }
+            )
+    return records
+
+
+def deal_row(
+    fold: Fold, rows: str, test: pd.DataFrame, expected: np.ndarray, lower: np.ndarray, rule: IntervalSettings
+) -> dict[str, object]:
+    """K10 on one test set: below the interval's lower bound and at least the minimum discount below the expected
+    price. For new pairs the deals a day are new deals; for pairs on sale, the deals listed on a day, averaged."""
+    price = test["price_usd"].to_numpy(dtype="float64")
+    score = (expected - price) / expected
+    deal = (price < np.exp(lower)) & (score >= rule.deal_min_discount)
+    days = pd.date_range(fold.test_start, fold.test_end, freq="D")
+    if rows == NEW:
+        per_day = deal.sum() / len(days)
+    else:
+        seen, last = test["first_seen"].to_numpy(), test["last_seen"].to_numpy()
+        per_day = np.mean([(deal & (seen <= day) & (last >= day)).sum() for day in days.to_numpy()])
+    return {
+        "fold": fold.number,
+        "rows": rows,
+        "pairs": len(test),
+        "deals": int(deal.sum()),
+        "deal_share_pct": 100 * float(deal.mean()),
+        "deals_per_day": float(per_day),
+        "thin_deals": int((deal & test["thin"].fillna(True).to_numpy(dtype=bool)).sum()),
+        "median_score_pct": 100 * float(np.median(score[deal])) if deal.any() else float("nan"),
+    }
+
+
+def backtest(
+    pairs: pd.DataFrame,
+    models: Sequence[str] = DEFAULT_MODELS,
+    folds: int = FOLDS,
+    intervals: IntervalSettings | None = None,
+    **fold_args,
+) -> Result:
     made = make_folds(pairs, folds, **fold_args)
     if not made:
         raise BacktestError(
             f"too little data: a fold needs {fold_args.get('min_train_days', MIN_TRAIN_DAYS)} days before a test week"
         )
-    by_fold, scored, fallback = [], [], []
+    intervals = intervals or IntervalSettings()
+    by_fold, scored, fallback, interval_records, deal_records = [], [], [], [], []
     coefficients = pd.DataFrame()
     for fold in made:
+        expected: dict[str, np.ndarray] = {}
         for name in models:
             model = MODELS[name]().fit(fold.train, fold.test_start)
             for rows, test in ((NEW, fold.new), (ON_SALE, fold.on_sale)):
                 if test.empty:
                     continue
                 predicted = np.exp(model.predict(test))
+                if name == INTERVAL_MODEL:
+                    expected[rows] = predicted
                 by_fold.append(
                     {
                         "fold": fold.number,
@@ -150,6 +249,17 @@ def backtest(pairs: pd.DataFrame, models: Sequence[str] = tuple(MODELS), folds: 
                     )
             if fold.number == made[0].number and isinstance(model, LogLinear):
                 coefficients = model.coefficients()
+        if expected:
+            fit_part, calibration = split_calibration(fold.train, fold.test_start, intervals.calibration_share)
+            for coverage in intervals.coverages:
+                interval = ConformalInterval(coverage).fit(fit_part, calibration)
+                for rows, test in ((NEW, fold.new), (ON_SALE, fold.on_sale)):
+                    if rows not in expected:
+                        continue
+                    lower, upper = interval.predict(test)
+                    interval_records += interval_rows(fold, rows, test, expected[rows], coverage, lower, upper)
+                    if coverage == intervals.deal_coverage:
+                        deal_records.append(deal_row(fold, rows, test, expected[rows], lower, intervals))
     all_scored = pd.concat(scored, ignore_index=True)
     all_scored["density"] = np.where(all_scored["thin"].fillna(True), "thin", "dense")
     return Result(
@@ -158,6 +268,8 @@ def backtest(pairs: pd.DataFrame, models: Sequence[str] = tuple(MODELS), folds: 
         breakdown=_breakdown(all_scored[all_scored["rows"] == NEW]),
         fallback=pd.DataFrame(fallback, columns=["fold", "level", "pairs", "share_pct"]),
         coefficients=coefficients,
+        intervals=pd.DataFrame(interval_records),
+        deals=pd.DataFrame(deal_records),
     )
 
 
@@ -188,7 +300,19 @@ def check_columns(name: str, frame: pd.DataFrame) -> None:
         raise BacktestError(f"{name} has {', '.join(found)}, which identifies sellers or offers")
 
 
-ROUNDING = {"mape_pct": 1, "mdape_pct": 1, "share_pct": 1, "mae_tl": 0, "coefficient": 4, "effect_pct": 1}
+ROUNDING = {
+    "mape_pct": 1,
+    "mdape_pct": 1,
+    "share_pct": 1,
+    "mae_tl": 0,
+    "coefficient": 4,
+    "effect_pct": 1,
+    "coverage_pct": 1,
+    "width_pct": 1,
+    "deal_share_pct": 2,
+    "deals_per_day": 1,
+    "median_score_pct": 1,
+}
 
 
 def rounded(frame: pd.DataFrame) -> pd.DataFrame:
@@ -225,6 +349,8 @@ def markdown(result: Result, pairs: pd.DataFrame) -> str:
         "pooled": "Pooled over the folds",
         "folds": "By fold",
         "breakdown": "New pairs by series, condition and segment density",
+        "intervals": "M2-ns: conformal intervals (coverage, and median width against the expected price)",
+        "deals": "M2-ns: the deal rule K10 on the test week",
         "m0_fallback": "M0: level that priced each new pair",
         "m1_coefficients": "M1: coefficients (latest fold)",
     }
@@ -249,16 +375,30 @@ def write(result: Result, page: str, out: Path) -> list[Path]:
     return [*written, page_path]
 
 
+def interval_settings() -> IntervalSettings:
+    """Plan 11.7 and K10 as config/settings.yaml (model) sets them."""
+    from price_radar.config import load_settings
+
+    model = load_settings().model
+    return IntervalSettings(
+        coverages=(float(model["valuation_coverage"]), float(model["deal_coverage"])),
+        calibration_share=float(model["calibration_share"]),
+        deal_coverage=float(model["deal_coverage"]),
+        deal_min_discount=float(model["deal_min_discount"]),
+    )
+
+
 def main(argv: Iterable[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m price_radar.model.backtest", description=__doc__.split("\n")[0])
     parser.add_argument("data", nargs="?", type=Path, default=dataset.DEFAULT_OUT)
     parser.add_argument("--folds", type=int, default=FOLDS)
+    parser.add_argument("--models", nargs="+", choices=list(MODELS), default=list(DEFAULT_MODELS))
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     parser.add_argument("--summary", type=Path, help="also append the page to this file (the job summary)")
     args = parser.parse_args(list(argv) if argv is not None else None)
     try:
         pairs = dataset.offer_price_pairs(dataset.load(args.data))
-        result = backtest(pairs, folds=args.folds)
+        result = backtest(pairs, models=args.models, folds=args.folds, intervals=interval_settings())
         page = markdown(result, pairs)
         write(result, page, args.out)
     except (dataset.DatasetError, BacktestError) as err:

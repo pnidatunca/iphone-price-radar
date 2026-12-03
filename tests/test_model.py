@@ -1,4 +1,4 @@
-"""The training set, M0 and M1, and the rolling backtest of the price model (plan 11.2-11.6)."""
+"""The training set, the models, the intervals and the rolling backtest of the price model (plan 11.2-11.7)."""
 
 from __future__ import annotations
 
@@ -341,16 +341,22 @@ def test_the_backtest_scores_each_model_on_new_pairs_and_on_all_on_sale():
 
     assert set(result.folds["fold"]) == {1, 2}
     assert set(zip(result.pooled["model"], result.pooled["rows"], strict=True)) == {
-        ("M0", "new"),
-        ("M0", "on sale"),
-        ("M1", "new"),
-        ("M1", "on sale"),
+        (model, rows) for model in ("M0", "M1", "M2-ns", "M2") for rows in ("new", "on sale")
     }
     assert set(result.breakdown["breakdown"]) == {"series", "condition", "segment"}
     assert result.fallback.groupby("fold")["share_pct"].sum().round(6).eq(100).all()
     assert "age_years" in set(result.coefficients["term"])
-    # The synthetic market is log-linear in age with little noise, so both models price it closely.
+    # The synthetic market is log-linear in age with little noise, so every model prices it closely.
     assert (result.pooled["mape_pct"] < 10).all()
+    # M2-ns's intervals for 80% and 95%, on both test sets, and the deal rule on the 95% one
+    assert set(zip(result.intervals["coverage_target_pct"], result.intervals["rows"], strict=True)) == {
+        (80, "new"),
+        (80, "on sale"),
+        (95, "new"),
+        (95, "on sale"),
+    }
+    assert result.intervals["coverage_pct"].between(0, 100).all() and (result.intervals["width_pct"] > 0).all()
+    assert set(result.deals["rows"]) == {"new", "on sale"} and (result.deals["deals"] <= result.deals["pairs"]).all()
 
 
 def test_the_backtest_needs_ten_days_before_a_test_week():
@@ -373,7 +379,9 @@ def test_main_writes_the_tables_and_the_page(tmp_path: Path, capsys):
     assert written == [
         "backtest.md",
         "breakdown.csv",
+        "deals.csv",
         "folds.csv",
+        "intervals.csv",
         "m0_fallback.csv",
         "m1_coefficients.csv",
         "pooled.csv",
@@ -388,3 +396,93 @@ def test_main_writes_the_tables_and_the_page(tmp_path: Path, capsys):
 def test_main_without_the_extract(tmp_path: Path, capsys):
     assert backtest.main([str(tmp_path / "missing.parquet")]) == 2
     assert "extract the offers first" in capsys.readouterr().err
+
+
+# -- M2, M2-ns and the intervals (plan 11.4-11.7) -------------------------------------------------------------------
+
+
+def boosted_pairs(n: int, seed: int, noise: float = 0.0) -> pd.DataFrame:
+    """The log-linear market of M1's test with the columns M2 reads, sellers and some noise."""
+    rng = np.random.default_rng(seed)
+    pairs = hedonic_pairs(n, seed)
+    pairs["generation"] = rng.choice([11, 13, 15], n)
+    pairs["color"] = rng.choice(["Mavi", "Siyah"], n)
+    pairs["seller_id"] = rng.choice(["1", "2", "3"], n).astype(object)
+    pairs["log_price"] += noise * rng.standard_normal(n)
+    return pairs
+
+
+def test_m2_ns_keeps_its_monotonic_constraints():
+    m2 = models.Boosted().fit(boosted_pairs(1500, seed=5, noise=0.05))
+    base = boosted_pairs(1, seed=6).iloc[[0] * 9].reset_index(drop=True)
+    for column, values, sign in (
+        ("age_years", np.linspace(0.5, 8, 9), -1),
+        ("storage_gb", [64, 64, 128, 128, 256, 256, 512, 512, 512], 1),
+        ("us_launch_price_usd", np.linspace(429, 1199, 9), 1),
+    ):
+        grid = base.copy()
+        grid[column] = values
+        steps = np.diff(m2.predict(grid))
+        assert (sign * steps >= -1e-12).all(), column
+    older = base.copy()
+    older["age_years"] = np.linspace(0.5, 8, 9)
+    assert m2.predict(older)[-1] < m2.predict(older)[0] - 0.5  # about -0.25 a year in the synthetic market
+
+
+def test_m2_learns_the_seller_and_m2_ns_does_not():
+    # 30 phones, each offered many times by every seller, as on Getmobil: only the seller tells their offers apart
+    rng = np.random.default_rng(8)
+    pairs = boosted_pairs(30, seed=7).sample(1500, replace=True, random_state=8).reset_index(drop=True)
+    pairs["seller_id"] = rng.choice(["1", "2", "3"], len(pairs)).astype(object)
+    pairs["log_price"] += 0.02 * rng.standard_normal(len(pairs))
+    pairs.loc[pairs["seller_id"] == "3", "log_price"] -= 0.15  # seller 3 sells 14% cheaper
+    m2, m2_ns = models.Boosted(seller=True, name="M2").fit(pairs), models.Boosted().fit(pairs)
+    same_phone = pairs.iloc[[0, 0, 0]].copy()
+    same_phone["seller_id"] = ["1", "3", "99"]  # 99 was never seen: priced as missing
+    with_seller, without = m2.predict(same_phone), m2_ns.predict(same_phone)
+    assert with_seller[1] < with_seller[0] - 0.1
+    assert np.isfinite(with_seller[2])
+    assert np.ptp(without) == 0
+    unseen = pairs.iloc[[0]].copy()
+    unseen["color"] = "Pembe"
+    assert np.isfinite(m2_ns.predict(unseen)).all()
+
+
+def test_the_conformal_interval_holds_its_coverage_on_new_pairs():
+    pairs = boosted_pairs(4000, seed=11, noise=0.08)
+    train, calibration, test = pairs.iloc[:2000], pairs.iloc[2000:3000], pairs.iloc[3000:]
+    for coverage, low, high in ((0.80, 0.75, 0.85), (0.95, 0.92, 0.98)):
+        interval = models.ConformalInterval(coverage, rounds=200).fit(train, calibration)
+        lower, upper = interval.predict(test)
+        inside = ((lower <= test["log_price"]) & (test["log_price"] <= upper)).mean()
+        assert low <= inside <= high, (coverage, inside)
+        assert (lower <= upper).all()
+    with pytest.raises(ValueError, match="calibration"):
+        models.ConformalInterval(0.8).fit(train, calibration.iloc[:0])
+
+
+def test_calibration_takes_the_last_fifth_of_the_training_days():
+    days = pd.date_range("2026-10-12", periods=50, freq="D")
+    train = pd.DataFrame({"first_seen": days})
+    fit_part, calibration = backtest.split_calibration(train, pd.Timestamp("2026-12-01"), 0.2)
+    assert calibration["first_seen"].min() == pd.Timestamp("2026-11-21")  # 10 of the 50 days before 1.12
+    assert len(fit_part) + len(calibration) == 50 and fit_part["first_seen"].max() < calibration["first_seen"].min()
+
+
+def test_a_deal_is_below_the_lower_bound_and_the_minimum_discount():
+    fold = backtest.Fold(1, pd.Timestamp("2026-11-01"), pd.Timestamp("2026-11-07"), *(pd.DataFrame(),) * 3)
+    test = pd.DataFrame(
+        {
+            "price_usd": [880.0, 950.0, 700.0, 1000.0],
+            "first_seen": pd.to_datetime(["2026-11-01", "2026-11-02", "2026-11-03", "2026-11-03"]),
+            "last_seen": pd.to_datetime(["2026-11-07", "2026-11-02", "2026-11-03", "2026-11-07"]),
+            "thin": [False, False, True, False],
+        }
+    )
+    expected = np.full(4, 1000.0)
+    lower = np.log(np.array([900.0, 960.0, 900.0, 900.0]))
+    # 12% below and under the bound: a deal; 5% below though under the bound: not; 30% below: a deal, thin
+    row = backtest.deal_row(fold, "on sale", test, expected, lower, backtest.IntervalSettings())
+    assert (row["deals"], row["thin_deals"]) == (2, 1)
+    assert row["deals_per_day"] == pytest.approx(8 / 7)  # the first every day, the third on one day
+    assert row["median_score_pct"] == pytest.approx(21.0)
