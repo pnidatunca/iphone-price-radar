@@ -1,0 +1,57 @@
+name: archive-check
+
+# The archive's restore procedure (docs/reprocessing.md) end to end, and the retention step's report, by hand. Every
+# archived week and production's newer raw rows are loaded into a throwaway PostgreSQL 18, dbt builds every model
+# there, and the rebuilt marts are compared with production's. Then the retention step reports, without deleting,
+# what it would delete tonight and whether the archive holds it. Production is only read; the summary holds counts,
+# weeks and column names, no row; nothing is uploaded as an artifact (K12, K19).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: archive-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+      DAGSHUB_USER_TOKEN: ${{ secrets.DAGSHUB_USER_TOKEN }}
+      SCRATCH_URL: postgresql://postgres:postgres@localhost:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.2.0
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Restore the archive
+        run: |
+          uv run python -m price_radar.archive.restore load --target "$SCRATCH_URL" --summary "$GITHUB_STEP_SUMMARY" \
+            --annotate
+      - name: Build the models on the restored data
+        # The runner reads NEON_DATABASE_URL: here the throwaway server's.
+        run: |
+          NEON_DATABASE_URL="$SCRATCH_URL" uv run python -m price_radar.transform.runner build \
+            --summary "$GITHUB_STEP_SUMMARY" --annotate --notify never
+      - name: Compare the marts with production
+        run: |
+          uv run python -m price_radar.archive.restore compare --target "$SCRATCH_URL" \
+            --summary "$GITHUB_STEP_SUMMARY" --annotate
+      - name: Retention report
+        if: always()
+        run: |
+          uv run python -m price_radar.archive.retention --dry-run --summary "$GITHUB_STEP_SUMMARY" --annotate \
+            --notify never

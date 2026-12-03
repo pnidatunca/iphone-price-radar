@@ -15,7 +15,6 @@ from price_radar.archive.parquet_export import (
     ArchiveError,
     DagsHubStore,
     IsoWeek,
-    _secret_parts,
     annotations,
     archive,
     describe,
@@ -24,6 +23,7 @@ from price_radar.archive.parquet_export import (
     message,
     parquet_file,
     rows_sha256,
+    secret_parts,
 )
 from price_radar.config import ArchiveSettings
 from price_radar.ingest.crawl import TURKEY
@@ -339,7 +339,7 @@ def test_the_privacy_check_asks_the_dagshub_api():
 def test_a_failure_is_described_without_secrets():
     url = "postgresql://neondb_owner:pw-0123456789@ep-example-123.eu-central-1.aws.neon.tech/neondb"
     error = RuntimeError("connection to ep-example-123.eu-central-1.aws.neon.tech failed\n(token tok-0123456789)")
-    text = describe(error, _secret_parts("tok-0123456789", url))
+    text = describe(error, secret_parts("tok-0123456789", url))
     assert text == "RuntimeError: connection to *** failed (token ***)"
     assert describe(ArchiveError("raw/x.parquet: 6 rows now"), []) == "raw/x.parquet: 6 rows now"
 

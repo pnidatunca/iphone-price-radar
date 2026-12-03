@@ -6,8 +6,9 @@ crawler:
   # product token "IphonePriceRadar" are honoured.
   user_agent: "IphonePriceRadar/0.1"
   delay_seconds: [2.0, 3.5]      # random gap after each response before the next request to the same site
-  # Per run. Phase 0 measured 6-9 s per response, so with the gap 1,500 requests take about 3.5-5 hours;
-  # a full Getmobil run needs about 805 requests (about 2-2.7 hours).
+  # Per run. Phase 0 measured 6-9 s per response and about 805 requests for a full Getmobil run. From 6.11 to
+  # 9.11.2026 a full run made 667-726 requests in 38-44 minutes (median response 0.6-0.93 s), so with the gap
+  # 1,500 requests take about 1.5 hours.
   max_requests_per_source: 1500
   max_consecutive_errors: 10     # the source is stopped for the run after this many errors in a row
   max_retry_after_seconds: 60    # a longer Retry-After stops the source for the run instead of waiting
@@ -44,10 +45,15 @@ sources:
     base_url: "https://www.tcmb.gov.tr"
 
 retention:
-  detail_days: 90
-  score_days: 30
-  rejected_days: 30
-  ops_days: 180
+  # Days kept in the database (plan 8.2, K6); the weekly Parquet archive keeps everything. The retention step deletes in
+  # whole ISO weeks, so a table holds between these days and six more (price_radar.archive.retention).
+  detail_days: 90                # raw.offer_snapshots, core.fct_offer_daily
+  score_days: 30                 # ml.offer_scores
+  rejected_days: 30              # raw.rejected_offers
+  ops_days: 180                  # ops.pipeline_runs
+  # false: the nightly step only reports what it would delete and whether the archive holds it. The owner switches
+  # it on after reading that report.
+  delete: false
 
 archive:
   # Weekly Parquet archive (plan 8.3) in the S3-compatible storage of a private DagsHub repository. The token

@@ -21,6 +21,8 @@ sources:
     tables:
       - name: pipeline_runs
         description: One row per collection run, failed runs included (`price_radar.storage.snapshots`).
+      - name: retention_runs
+        description: One row per table, platform and ISO week the retention step cut, with the first day the table keeps (`kept_from`) and the archived week it was checked against (`price_radar.archive.retention`). Created by the first deletion; staging leaves the raw rows before the latest cut out.
 
   - name: ref
     description: Reference tables maintained outside dbt (the seeds ref.devices and ref.condition_map are dbt's own).

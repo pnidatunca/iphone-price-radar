@@ -20,6 +20,9 @@ from psycopg.types.json import Jsonb
 
 from price_radar.analysis import charts
 from price_radar.analysis import run as analysis
+from price_radar.archive import retention
+from price_radar.archive.parquet_export import IsoWeek
+from price_radar.archive.retention import WeekCheck
 from price_radar.storage import fx_rates, snapshots
 from price_radar.transform import runner
 
@@ -428,3 +431,29 @@ def test_a_new_basket_takes_over_on_its_first_day_and_carries_the_index_on(db):
     finally:
         build("price_index_basket+")  # the module's single basket again
     assert conn.execute("select count(distinct basket_start) from marts.price_index_basket").fetchone() == (1,)
+
+
+def test_after_a_retention_cut_staging_carries_payloads_from_the_anchors(db):
+    conn, *_ = db
+    # The retention step's cut at Monday D3, as price_radar.archive.retention deletes it (its archive checks are tested
+    # in tests/test_retention.py): A keeps its payload row of D1, B the one of D2, C and D those of D1.
+    cuts = retention.Database(conn)
+    starts = {"detail_days": D3, "rejected_days": D3, "score_days": D3, "ops_days": D1}
+    rules = {rule.table: rule for rule in retention.RULES}
+    for name in ("raw.offer_snapshots", "core.fct_offer_daily"):
+        cuts.delete(cuts.cut(rules[name], 90, starts), starts)
+    anchors = conn.execute("select offer_key, snapshot_date from raw.offer_snapshots where snapshot_date < %s", (D3,))
+    assert sorted(anchors.fetchall()) == [(A, D1), (B, D2), (C, D1), (D, D1)]
+    cuts.record(
+        [WeekCheck("raw.offer_snapshots", "getmobil", IsoWeek.of(D1), 7, None)], {"raw.offer_snapshots": D3}, "t"
+    )
+    build()  # its tests pass: the fact holds no day before D3, so it still matches raw day by day
+    rows = conn.execute(
+        "select snapshot_date, payload_date, seller_is_platform, seller_score from staging.stg_offer_snapshots"
+        " where offer_key = %s order by 1",
+        (A,),
+    ).fetchall()
+    assert rows == [(day, D1, True, Decimal("9.1")) for day in (D3, D4, D5, D6)]
+    assert conn.execute("select min(snapshot_date) from staging.stg_offer_snapshots").fetchone() == (D3,)
+    assert conn.execute("select min(snapshot_date) from core.fct_offer_daily").fetchone() == (D3,)
+    assert conn.execute("select min(first_seen) from core.dim_seller").fetchone() == (D3,)

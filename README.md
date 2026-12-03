@@ -131,8 +131,8 @@ The `weekly-archive` workflow runs on Mondays and copies every complete ISO week
 repository's storage, one file per table, platform and week (`raw/offer_snapshots/platform=getmobil/2026-W44.parquet`),
 with the rows exactly as the table holds them (`python -m price_radar.archive.parquet_export`). Nothing is uploaded
 unless the DagsHub API reports the repository as private. Each file is read back and recorded in `ops.archive_runs`
-(rows, first and last day, SHA-256 of the rows and of the file); detail rows will only be deleted (plan 8.3) once their
-week is recorded there. Weeks not archived yet are caught up, the last two weeks are compared again and rewritten if
+(rows, first and last day, SHA-256 of the rows and of the file); the retention step (plan 8.3) deletes detail rows
+only from weeks recorded there. Weeks not archived yet are caught up, the last two weeks are compared again and rewritten if
 rows were added later, and a manual run can pick one week (`--week 2026-W44`).
 
 After loading, the nightly job builds the dbt project in `dbt/` (`python -m price_radar.transform.runner build`, which
@@ -150,6 +150,13 @@ rest; [docs/reprocessing.md](docs/reprocessing.md) describes a deliberate rebuil
 nightly run and goes to Telegram; an offer whose model or condition label the reference tables lack is a warning. The
 `transform` workflow runs the build alone. CI builds the project twice on a throwaway PostgreSQL with synthetic
 offers and requires a full rebuild to give the same marts.
+
+After a clean build the retention step deletes the detail past its retention (raw offers and the fact table 90 days,
+rejected offers 30, run records 180) in whole weeks, and only weeks whose rows match their archived file
+(`python -m price_radar.archive.retention`). Until the owner switches it on (`retention.delete` in
+`config/settings.yaml`) it only reports what it would delete. `python -m price_radar.archive.restore` loads the archive
+back into a scratch PostgreSQL to rebuild a mart; the manual `archive-check` workflow runs that restore on a throwaway
+server, builds the models there and compares the rebuilt marts with production's.
 
 The dbt documentation (every model and column, the tests and the lineage graph) is published from that throwaway
 server to GitHub Pages: <https://pnidatunca.github.io/iphone-price-radar/>. It holds no data rows, and before each

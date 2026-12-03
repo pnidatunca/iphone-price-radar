@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from price_radar.ingest.http_client import CrawlPolicy
 
@@ -56,13 +56,32 @@ class ArchiveSettings(BaseModel):
     recheck_weeks: int = Field(default=2, ge=1)
 
 
+class RetentionSettings(BaseModel):
+    """Days each table keeps (plan 8.2) and whether the retention step deletes or only reports."""
+
+    detail_days: int = Field(default=90, ge=7)  # raw.offer_snapshots and core.fct_offer_daily
+    score_days: int = Field(default=30, ge=7)  # ml.offer_scores
+    rejected_days: int = Field(default=30, ge=7)  # raw.rejected_offers
+    ops_days: int = Field(default=180, ge=7)  # ops.pipeline_runs
+    delete: bool = False
+
+
 class Settings(BaseModel):
     crawler: CrawlerSettings
     scope: ScopeSettings = ScopeSettings()
     sources: dict[str, SourceSettings]
-    retention: dict[str, int] = {}
+    retention: RetentionSettings = RetentionSettings()
     archive: ArchiveSettings | None = None
     model: dict[str, float | int | str] = {}
+
+    @model_validator(mode="after")
+    def _archive_rechecks_only_kept_weeks(self) -> Settings:
+        # The archive reads the last recheck_weeks weeks again and refuses a week that lost rows, so the retention step
+        # must never cut into them: the shortest retention of an archived table has to span one more week.
+        shortest = min(self.retention.detail_days, self.retention.rejected_days, self.retention.ops_days)
+        if self.archive is not None and shortest < 7 * (self.archive.recheck_weeks + 1):
+            raise ValueError(f"archive.recheck_weeks ({self.archive.recheck_weeks}) reaches into the retention cut")
+        return self
 
 
 def load_settings(path: Path = SETTINGS_PATH) -> Settings:

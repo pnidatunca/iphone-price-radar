@@ -1,6 +1,15 @@
 -- One row per offer and day with the whole offer rebuilt. raw.offer_snapshots stores the payload only on the day an
 -- offer changed, so every other day takes the payload of the offer's latest earlier row that has one. Payload details
 -- outside payload_hash (seller score, delivery days) are therefore as of the offer's last change.
+--
+-- The retention step (price_radar.archive.retention) deletes raw rows before its cut but keeps each listed offer's
+-- latest payload row before it (its anchor). The anchors serve only to carry payloads: rows before the latest cut that
+-- ops.retention_runs records are left out.
+
+{%- set retention_runs = source('ops', 'retention_runs') %}
+{%- set retention_done = adapter.get_relation(
+    database=retention_runs.database, schema=retention_runs.schema, identifier=retention_runs.identifier
+) if execute else none %}
 
 with snapshots as (
     select
@@ -80,3 +89,10 @@ select
     payload_hash,
     parser_version
 from prices
+{%- if retention_done %}
+where snapshot_date >= (
+    select coalesce(max(kept_from), date '1900-01-01')
+    from {{ retention_runs }}
+    where table_name = 'raw.offer_snapshots'
+)
+{%- endif %}

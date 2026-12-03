@@ -96,6 +96,7 @@ jobs:
         # staging -> core -> marts and their tests (plan 8.1), on what is loaded, a partial day included: the next run
         # computes the last 3 days again. A failed model or test fails the run and goes to Telegram; a warning (an
         # unknown model or condition label) goes to Telegram only.
+        id: transform
         if: always() && steps.guard.outputs.skip != 'true' && steps.load.outcome == 'success'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -103,8 +104,20 @@ jobs:
         run: |
           uv run python -m price_radar.transform.runner build --summary "$GITHUB_STEP_SUMMARY" --annotate \
             --notify problems
+      - name: Retention
+        # Plan 8.3: only after a clean dbt build, the detail past its retention goes, in whole weeks and only if the
+        # weekly archive holds it (price_radar.archive.retention). Until settings retention.delete is true the step
+        # only reports what it would delete. A failed check turns the job red and goes to Telegram.
+        if: always() && steps.guard.outputs.skip != 'true' && steps.transform.outcome == 'success'
+        env:
+          DAGSHUB_USER_TOKEN: ${{ secrets.DAGSHUB_USER_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          uv run python -m price_radar.archive.retention --run-id "$RUN_ID" --summary "$GITHUB_STEP_SUMMARY" \
+            --annotate --notify changes
       - name: Database size
-        # No retention yet (it starts with the summary tables of Phase 2); warn at 70% of Neon's free storage.
+        # Warn at 70% of Neon's free storage.
         if: always() && steps.guard.outputs.skip != 'true'
         continue-on-error: true
         run: uv run python -m price_radar.storage.snapshots db-size --warn-mb 350 | tee -a "$GITHUB_STEP_SUMMARY"

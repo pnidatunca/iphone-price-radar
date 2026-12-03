@@ -6,6 +6,8 @@ models:
       Every offer of every day with its full record. Columns outside the payload come from the day's row; the payload
       is the one stored on the offer's latest change (`payload_date`), because raw.offer_snapshots stores it only when
       `payload_hash` changes. Payload fields outside that hash (seller score, delivery days) are as of that change.
+      After a retention cut, an offer's payload may come from its anchor (its latest payload row before the cut,
+      which the retention step keeps); the days before the latest cut recorded in ops.retention_runs are left out.
     data_tests:
       - unique_combination:
           arguments:

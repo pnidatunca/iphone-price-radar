@@ -551,7 +551,7 @@ def describe(error: BaseException, secrets: Iterable[str | None]) -> str:
     return " ".join(text.split())
 
 
-def _secret_parts(token: str | None, url: str | None) -> list[str | None]:
+def secret_parts(token: str | None, url: str | None) -> list[str | None]:
     parts = [token, url]
     if url:
         split = urlsplit(url)
@@ -559,7 +559,7 @@ def _secret_parts(token: str | None, url: str | None) -> list[str | None]:
     return parts
 
 
-def _quiet_clients() -> None:
+def quiet_clients() -> None:
     # Debug logs of the S3 client carry the signed headers, and with them the access key, which is the token.
     for name in ("httpx", "boto3", "botocore", "s3transfer", "urllib3"):
         logging.getLogger(name).setLevel(logging.WARNING)
@@ -583,7 +583,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(levelname)s %(name)s: %(message)s")
-    _quiet_clients()
+    quiet_clients()
     settings = load_settings().archive
     url, token = database_url(), secret(TOKEN_NAME)
     if settings is None or not url or not token:
@@ -601,7 +601,7 @@ def main(argv: list[str] | None = None) -> int:
                 run_id=args.run_id,
             )
     except Exception as error:  # every failure is reported the same way, without secrets
-        text = describe(error, _secret_parts(token, url))
+        text = describe(error, secret_parts(token, url))
         print(f"weekly archive failed: {text}")
         if args.annotate:
             print(f"::error title=Weekly archive::{text}")
