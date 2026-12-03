@@ -1,0 +1,47 @@
+name: score
+
+# The nightly scoring step by hand (python -m price_radar.model.score, docs/model.md): the champion prices one day's
+# offers again into ml.offer_scores and ops.model_monitoring, replacing that day's rows. The nightly daily-pipeline
+# run scores every day itself; this is for a day to redo or a check after a promotion.
+
+on:
+  workflow_dispatch:
+    inputs:
+      day:
+        description: Day to score, e.g. 2026-12-03 (empty = the latest day of core.fct_offer_daily)
+        type: string
+        default: ""
+      notify:
+        description: Telegram message (always / problems / never)
+        type: choice
+        options: [problems, always, never]
+        default: problems
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-pipeline
+  cancel-in-progress: false
+
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+      DAGSHUB_USER_TOKEN: ${{ secrets.DAGSHUB_USER_TOKEN }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      DAY: ${{ inputs.day }}
+      NOTIFY: ${{ inputs.notify }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.2.0
+      - name: Install dependencies
+        run: uv sync --locked --group model
+      - name: Score
+        run: |
+          args=(--summary "$GITHUB_STEP_SUMMARY" --annotate --notify "${NOTIFY:-problems}")
+          if [ -n "$DAY" ]; then args+=(--day "$DAY"); fi
+          uv run python -m price_radar.model.score "${args[@]}"
