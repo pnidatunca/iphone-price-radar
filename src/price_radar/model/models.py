@@ -154,10 +154,10 @@ ROUNDS = 500
 class Boosted:
     """M2-ns (the default) and M2: LightGBM on the pair's features with monotonic constraints (plan 11.4-11.5).
 
-    `objective` is LightGBM's: "regression" fits the mean log price, "regression_l1" its median, "quantile" the
-    quantile `alpha` (the bounds of ConformalInterval). LightGBM refuses monotonic constraints with the quantile
-    objective, so the bounds go without them; the conformal step does not need them. A category the training pairs
-    lack (a new colour, an unseen seller) is treated as missing.
+    `objective` is LightGBM's: "regression" fits the mean log price, "quantile" the quantile `alpha` (the bounds of
+    ConformalInterval). LightGBM refuses monotonic constraints with the quantile objective (and with the median's,
+    "regression_l1"), so the bounds go without them; the conformal step does not need them. A category the training
+    pairs lack (a new colour, an unseen seller) is treated as missing.
     """
 
     seller: bool = False
@@ -238,6 +238,5 @@ MODELS: dict[str, Callable[[], Model]] = {
     "M0": SegmentMedian,
     "M1": LogLinear,
     "M2-ns": Boosted,
-    "M2-ns-L1": partial(Boosted, objective="regression_l1", name="M2-ns-L1"),  # the median: an experiment
     "M2": partial(Boosted, seller=True, name="M2"),
 }

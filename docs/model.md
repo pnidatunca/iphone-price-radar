@@ -37,8 +37,7 @@ it. `data/` and `*.parquet` are never committed (K12), and no workflow uploads t
 M2-ns reads generation, storage, age, the US launch price, the series, the condition, the SIM type and the colour.
 It may not price a phone higher for being older, nor lower for more storage or a dearer launch price, all else equal
 (monotonic constraints, plan 11.4). The condition is a category: Getmobil's Premium+, Mükemmel and Premium share one
-level of the common scale but not one price. `M2-ns-L1` fits the median log price instead of the mean, an experiment
-of the backtest.
+level of the common scale but not one price.
 
 M1 is for coefficients one can read, not for prediction. Dummies for every series predict a little better (MAPE 9.2%
 against 9.7% on 1-7.11) but carry the same information as the launch price, which turns the launch price coefficient

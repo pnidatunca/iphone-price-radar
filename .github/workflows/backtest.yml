@@ -14,7 +14,7 @@ on:
         type: string
         default: "3"
       models:
-        description: models to test, separated by spaces (M0 M1 M2-ns M2-ns-L1 M2)
+        description: models to test, separated by spaces (M0 M1 M2-ns M2)
         type: string
         default: M0 M1 M2-ns M2
 
