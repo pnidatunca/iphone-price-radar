@@ -173,6 +173,7 @@ class Boosted:
 
     With `half_life_days`, a pair first seen that many days before the cutoff weighs half as much as one seen on it:
     prices drift (the index fell about 3% a month in November 2026), and recent pairs say more about the next week.
+    `drop` leaves features out, for experiments.
     """
 
     seller: bool = False
@@ -181,15 +182,21 @@ class Boosted:
     alpha: float | None = None
     rounds: int = ROUNDS
     half_life_days: float | None = None
+    drop: tuple[str, ...] = ()
     booster: lgb.Booster | None = None
     categories: dict[str, list[str]] = field(default_factory=dict)
 
     @property
+    def numeric(self) -> tuple[str, ...]:
+        return tuple(c for c in NUMERIC if c not in self.drop)
+
+    @property
     def categorical(self) -> tuple[str, ...]:
-        return (*CATEGORICAL, SELLER) if self.seller else CATEGORICAL
+        names = (*CATEGORICAL, SELLER) if self.seller else CATEGORICAL
+        return tuple(c for c in names if c not in self.drop)
 
     def matrix(self, rows: pd.DataFrame) -> pd.DataFrame:
-        x = rows.loc[:, list(NUMERIC)].astype("float64")
+        x = rows.loc[:, list(self.numeric)].astype("float64")
         for column in self.categorical:
             values = rows[column].astype("object")
             known = values.where(values.isin(self.categories[column]))  # an unseen category becomes missing
@@ -229,6 +236,7 @@ class Boosted:
             "alpha": self.alpha,
             "rounds": self.rounds,
             "half_life_days": self.half_life_days,
+            "drop": list(self.drop),
             "categories": self.categories,
             "booster": self.booster.model_to_string(),
         }
@@ -236,6 +244,7 @@ class Boosted:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Boosted:
         model = cls(**{key: data[key] for key in ("name", "seller", "objective", "alpha", "rounds", "half_life_days")})
+        model.drop = tuple(data.get("drop", ()))  # older files have no "drop"
         model.categories = {column: list(values) for column, values in data["categories"].items()}
         model.booster = lgb.Booster(model_str=data["booster"])
         return model
@@ -304,5 +313,6 @@ MODELS: dict[str, Callable[[], Model]] = {
     "M1": LogLinear,
     "M2-ns": Boosted,
     "M2-ns-recent": partial(Boosted, half_life_days=21.0, name="M2-ns-recent"),  # an experiment
+    "M2-ns-no-colour": partial(Boosted, drop=("color",), name="M2-ns-no-colour"),  # an experiment (colour as a proxy)
     "M2": partial(Boosted, seller=True, name="M2"),
 }
