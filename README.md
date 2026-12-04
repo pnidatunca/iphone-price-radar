@@ -184,7 +184,8 @@ and promotes it under a fixed rule (model files in the private DagsHub storage, 
 `ml.model_versions`); each night the champion scores every offer into `ml.offer_scores`, flags the deals, explains
 each deal's expected price with SHAP ("Pro Max series +22%, 256 GB +8%") and measures its error on the prices first
 seen that day, and every week a drift report compares the week's offers, prices and predictions with the four weeks
-before (PSI). [docs/model.md](docs/model.md) describes the method and the results.
+before (PSI). [docs/model.md](docs/model.md) describes the method and the results; the
+[model card](docs/model_card.md) says what the model is for, how well it works and where it fails.
 
 The Streamlit app in `app/` is the public live view of the marts (plan 13): the Market page shows the day's figures,
 the price index, depreciation by model age and the price of each condition. It reads the marts only, through a

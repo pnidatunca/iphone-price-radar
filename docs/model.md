@@ -1,8 +1,9 @@
 # Price model
 
 The price model of Phase 3 (plan 11) estimates what an offer should cost from what it is: model, storage, condition,
-age. The production model will flag offers priced clearly below that (deals). This page describes the training set,
-the models built so far and how they are tested, and gives the latest results.
+age. The production model flags offers priced clearly below that (deals). This page describes the training set,
+the models built so far and how they are tested, and gives the latest results. The [model card](model_card.md) sums
+up the production model: its use, its measured quality and its limits.
 
 Status (4.12.2026): training set, M0, M1, M2 and M2-ns (LightGBM with monotonic constraints), M2-ns's conformal
 intervals and the deal rule, all in the rolling backtest; M2-ns trained weekly, promoted by a champion/challenger rule
