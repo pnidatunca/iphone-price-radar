@@ -73,8 +73,8 @@ class RecordingTracker:
     def __init__(self) -> None:
         self.calls = []
 
-    def record(self, bundle, body, params, metrics, promote):
-        self.calls.append((bundle.version, params, metrics, promote))
+    def record(self, bundle, body, params, metrics, promote, files):
+        self.calls.append((bundle.version, params, metrics, promote, files))
         return f"run-{len(self.calls)}"
 
 
@@ -117,6 +117,9 @@ def test_the_first_model_becomes_champion_and_an_equal_one_does_not_replace_it(p
     assert row["file_sha256"] == hashlib.sha256(store.files[row["path"]]).hexdigest()
     assert row["mlflow_run_id"] == "run-1" and json.loads(row["metrics"])["pairs"] == first.metrics["pairs"]
     assert tracker.calls[0][3] is True and "m2_mape_pct" in tracker.calls[0][2]
+    assert "shap_age_years" in tracker.calls[0][2] and first.explanation.pairs == first.metrics["pairs"]
+    files = tracker.calls[0][4]
+    assert files["shap/importance.png"][1:4] == b"PNG" and b"seller" not in files["shap/summary.md"].lower()
     # a week later on the same data: the same model, not 2% better
     later = datetime(2026, 11, 9, 8, 0, tzinfo=UTC)
     second = production.week(pairs, versions, store, tracker, rule=RULE, min_improvement=0.02, now=later)
@@ -125,6 +128,7 @@ def test_the_first_model_becomes_champion_and_an_equal_one_does_not_replace_it(p
     assert second.champion_metrics["mape_pct"] == pytest.approx(second.metrics["mape_pct"])
     page = production.markdown(second)
     assert "Decision: kept" in page and "seller_id" not in page and "offer_key" not in page
+    assert "What drives the challenger's prices (SHAP)" in page
 
 
 def test_a_champion_file_that_is_not_the_recorded_one_is_refused(pairs):
@@ -161,6 +165,10 @@ def test_a_cut_price_is_a_deal_and_the_message_names_no_seller(daily, trained):
     scored = score.score_day(cut, day, bundle, RULE)
     key = cut.loc[target, "offer_key"]
     assert scored.scores.set_index("offer_key").loc[key, "is_deal"]
+    s = scored.scores
+    assert s.loc[~s["is_deal"], "explanation"].isna().all()  # deals only
+    item = json.loads(s.set_index("offer_key").loc[key, "explanation"])
+    assert item["base_tl"] > 0 and len(item["effects"]) == 8 and "seller" not in json.dumps(item).lower()
     text = score.message(scored)
     assert "Top deals:" in text and "below" in text
     assert key not in text and "seller" not in text.lower()
@@ -197,6 +205,8 @@ def test_versions_and_scores_in_the_database(pairs, daily):
         score.write(conn, scored)
         score.write(conn, scored)  # the day's rows are replaced, not doubled
         assert conn.execute("select count(*) from ml.offer_scores").fetchone()[0] == len(scored.scores)
+        explained = conn.execute("select count(explanation) from ml.offer_scores").fetchone()[0]
+        assert explained == int(scored.scores["is_deal"].sum())
         assert conn.execute("select count(*) from ops.model_monitoring").fetchone()[0] == 1
         metrics = conn.execute("select metrics from ml.model_versions where champion").fetchone()[0]
         assert score.champion_mape(conn) == pytest.approx(metrics["mape_pct"])

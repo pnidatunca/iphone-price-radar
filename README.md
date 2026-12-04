@@ -181,9 +181,10 @@ pairs, and the deal rule flags a price below the 95% interval and at least 8% be
 day. The manual `backtest` workflow runs it on GitHub Actions and keeps aggregates only. In production the
 `weekly-retrain` workflow trains a challenger every Monday, compares it with the champion on the last week's new pairs
 and promotes it under a fixed rule (model files in the private DagsHub storage, runs and versions in MLflow, rows in
-`ml.model_versions`); each night the champion scores every offer into `ml.offer_scores`, flags the deals and measures
-its error on the prices first seen that day, and every week a drift report compares the week's offers, prices and
-predictions with the four weeks before (PSI). [docs/model.md](docs/model.md) describes the method and the results.
+`ml.model_versions`); each night the champion scores every offer into `ml.offer_scores`, flags the deals, explains
+each deal's expected price with SHAP ("Pro Max series +22%, 256 GB +8%") and measures its error on the prices first
+seen that day, and every week a drift report compares the week's offers, prices and predictions with the four weeks
+before (PSI). [docs/model.md](docs/model.md) describes the method and the results.
 
 The Streamlit app in `app/` is the public live view of the marts (plan 13): the Market page shows the day's figures,
 the price index, depreciation by model age and the price of each condition. It reads the marts only, through a

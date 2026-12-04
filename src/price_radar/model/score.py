@@ -9,8 +9,9 @@ day is priced by the champion of ml.model_versions (price_radar.model.production
 private DagsHub storage and checked against its SHA-256. The expected price and the bounds of the 80% and 95%
 intervals are in dollars, turned into lira at the day's rate. A deal (K10) is an offer below the 95% interval's lower
 bound and at least `model.deal_min_discount` below its expected price, and not an outlier (plan 9). An offer in a
-segment with fewer than 5 offers in the last 7 days is marked thin and stays listed (K30). The day's rows replace any
-earlier scoring of it in ml.offer_scores (kept 30 days by the retention step).
+segment with fewer than 5 offers in the last 7 days is marked thin and stays listed (K30). Each deal keeps its
+explanation (plan 11.9, price_radar.model.explain): the base price and every feature's effect on the expected price.
+The day's rows replace any earlier scoring of it in ml.offer_scores (kept 30 days by the retention step).
 
 Fresh error (plan 12.4): the offer-price pairs first seen that day are priced by the champion before any model has
 trained on them, so their error is measured, not estimated. The day's figures go to ops.model_monitoring. A problem is
@@ -25,6 +26,7 @@ condition, never a seller (K22).
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
 from collections.abc import Iterable
@@ -36,7 +38,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from price_radar.model import dataset
+from price_radar.model import dataset, explain
 from price_radar.model.backtest import IntervalSettings, errors, interval_settings
 from price_radar.model.production import Bundle, Versions, load_champion
 
@@ -70,6 +72,7 @@ create table if not exists ml.offer_scores (
     scored_at         timestamptz not null default now(),
     primary key (snapshot_date, offer_key)
 );
+alter table ml.offer_scores add column if not exists explanation jsonb;  -- deals only (plan 11.9)
 create table if not exists ops.model_monitoring (
     snapshot_date   date primary key,
     model_version   text not null,
@@ -100,6 +103,7 @@ SCORE_COLUMNS = (
     "is_deal",
     "thin_segment",
     "outlier",
+    "explanation",
 )
 
 
@@ -163,6 +167,14 @@ def score_day(daily: pd.DataFrame, day: pd.Timestamp, bundle: Bundle, rule: Inte
         & (scores["deal_score"] >= rule.deal_min_discount)
         & ~scores["outlier"]
     )
+    deals = scores["is_deal"].to_numpy()
+    scores["explanation"] = None
+    if deals.any():
+        texts = []
+        for item, usd_try in zip(explain.explanations(bundle.model, today[deals]), rate[deals], strict=True):
+            item["base_tl"] = round(item["base_usd"] * float(usd_try))
+            texts.append(json.dumps(item, ensure_ascii=False))
+        scores.loc[deals, "explanation"] = texts
     return Scored(day.date(), bundle.version, scores, fresh_error(daily, day, bundle))
 
 

@@ -3,8 +3,8 @@ name: weekly-retrain
 # The production model's week (plan 12.1-12.4, docs/model.md): the daily offers are read read-only into the runner's
 # temporary directory, a challenger M2-ns is trained on the 83 days before the last 7 and compared with the champion on
 # the pairs first seen in those 7 days, and promoted when it is at least 2% better and its 95% interval covers 92-97%
-# of them (python -m price_radar.model.production). The model file goes to the private DagsHub storage and MLflow,
-# its row to ml.model_versions. Then the drift report compares the week's pairs, prices and the champion's predictions
+# of them (python -m price_radar.model.production). The model file goes to the private DagsHub storage and MLflow
+# with its SHAP chart, its row to ml.model_versions. Then the drift report compares the week's pairs, prices and the champion's predictions
 # with the four weeks before (python -m price_radar.model.drift, ops.drift_reports). The offers never leave the runner.
 #
 # The weekly report (aggregates only) is committed to reports/model/weekly.md, which also keeps the repository active:
@@ -16,8 +16,8 @@ on:
     - cron: "37 7 * * 1"
   workflow_dispatch:
     inputs:
-      drift_only:
-        description: Only the drift report (no training, nothing committed)
+      reports_only:
+        description: Only the reports on the latest week, drift and the champion's SHAP (no training, nothing committed)
         type: boolean
         default: false
 
@@ -44,29 +44,35 @@ jobs:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.2.0
       - name: Install dependencies
-        run: uv sync --locked --group model
+        run: uv sync --locked --group model --group report  # report: the SHAP chart
       - name: Offers
         run: uv run python -m price_radar.model.dataset extract --out "$RUNNER_TEMP/offers/offer_daily.parquet"
       - name: Train, compare, promote
         id: train
-        if: ${{ !inputs.drift_only }}
+        if: ${{ !inputs.reports_only }}
         run: |
           uv run python -m price_radar.model.production train "$RUNNER_TEMP/offers/offer_daily.parquet" \
             --run-id "$RUN_ID" --summary "$RUNNER_TEMP/weekly.md" --annotate --notify always
       - name: Drift
         # A drift is a warning (Telegram and an annotation), not a failure. Its rows join the week's MLflow run.
-        if: inputs.drift_only || steps.train.outcome == 'success'
+        if: inputs.reports_only || steps.train.outcome == 'success'
         run: |
           uv run python -m price_radar.model.drift "$RUNNER_TEMP/offers/offer_daily.parquet" \
             --run-id "$RUN_ID" --summary "$RUNNER_TEMP/weekly.md" --annotate --notify problems
+      - name: Explain the champion
+        # The training explains the challenger; a manual run explains the champion on the latest week (aggregates).
+        if: inputs.reports_only
+        run: |
+          uv run python -m price_radar.model.explain "$RUNNER_TEMP/offers/offer_daily.parquet" \
+            --summary "$RUNNER_TEMP/weekly.md"
       - name: Weekly report
         # Also when the drift report failed: the training's part is worth keeping.
-        if: always() && (inputs.drift_only || steps.train.outcome == 'success')
+        if: always() && (inputs.reports_only || steps.train.outcome == 'success')
         env:
-          DRIFT_ONLY: ${{ inputs.drift_only }}
+          REPORTS_ONLY: ${{ inputs.reports_only }}
         run: |
           if [ -f "$RUNNER_TEMP/weekly.md" ]; then cat "$RUNNER_TEMP/weekly.md" >> "$GITHUB_STEP_SUMMARY"; fi
-          if [ "$DRIFT_ONLY" = "true" ]; then exit 0; fi
+          if [ "$REPORTS_ONLY" = "true" ]; then exit 0; fi
           mkdir -p reports/model
           {
             echo "# Weekly model report"

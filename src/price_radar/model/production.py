@@ -19,8 +19,9 @@ Every challenger is kept: its trees and intervals as JSON (LightGBM's text forma
 storage, and a row in ml.model_versions with its metrics, the champion's on the same week, the decision and the file's
 SHA-256. At most one row is the champion; rolling back is setting that flag on an earlier version. Each training is
 also an MLflow run on the DagsHub repository's tracking server (parameters, metrics, the model file), registered as a
-version of the model "m2-ns" with the alias "champion" when promoted. M2, the model with the seller, is trained on
-the same week for its metrics only (A3); its file, which holds seller ids, is not kept.
+version of the model "m2-ns" with the alias "champion" when promoted, with the challenger's SHAP values on the test
+week (price_radar.model.explain: a chart, a table and shap_<feature> metrics). M2, the model with the seller, is
+trained on the same week for its metrics only (A3); its file, which holds seller ids, is not kept.
 
 The job summary and messages hold aggregates only (K12, K22).
 """
@@ -43,7 +44,7 @@ from typing import Any, Protocol
 import numpy as np
 import pandas as pd
 
-from price_radar.model import dataset
+from price_radar.model import dataset, explain
 from price_radar.model.backtest import IntervalSettings, errors, interval_settings, make_folds, split_calibration
 from price_radar.model.models import Boosted, ConformalInterval
 
@@ -233,12 +234,18 @@ class Store(Protocol):
 
 class Tracker(Protocol):
     def record(
-        self, bundle: Bundle, body: bytes, params: dict[str, Any], metrics: dict[str, float], promote: bool
+        self,
+        bundle: Bundle,
+        body: bytes,
+        params: dict[str, Any],
+        metrics: dict[str, float],
+        promote: bool,
+        files: dict[str, bytes],
     ) -> str | None: ...
 
 
 class NoTracker:
-    def record(self, bundle, body, params, metrics, promote) -> None:
+    def record(self, bundle, body, params, metrics, promote, files) -> None:
         return None
 
 
@@ -291,6 +298,7 @@ class Outcome:
     seller_metrics: dict[str, float]
     decision: Decision
     path: str
+    explanation: explain.Summary | None = None
     mlflow_run_id: str | None = None
     notes: list[str] = field(default_factory=list)
 
@@ -313,6 +321,7 @@ def week(
     champion = load_champion(versions, store)
     champion_metrics = evaluate(champion, test, rule) if champion is not None else None
     decision = decide(metrics, champion_metrics, min_improvement)
+    shap = explain.summary(bundle.model, test)
     body = bundle.to_json()
     path = f"models/{MODEL_NAME}/{bundle.version}.json"
     store.put(path, body)
@@ -333,7 +342,9 @@ def week(
     }
     tracked = {**metrics, **{f"champion_{k}": v for k, v in (champion_metrics or {}).items()}}
     tracked |= {f"m2_{k}": v for k, v in m2.items() if k != "pairs"}
-    mlflow_run_id = tracker.record(bundle, body, params, tracked, decision.promote)
+    tracked |= shap.metrics()
+    files = {"shap/importance.png": explain.chart(shap), "shap/summary.md": explain.markdown(shap).encode()}
+    mlflow_run_id = tracker.record(bundle, body, params, tracked, decision.promote, files)
     versions.record(
         {
             "version": bundle.version,
@@ -366,6 +377,7 @@ def week(
         m2,
         decision,
         path,
+        shap,
         mlflow_run_id,
     )
 
@@ -398,7 +410,12 @@ def markdown(outcome: Outcome) -> str:
     ]
     if outcome.mlflow_run_id:
         lines.append(f"MLflow run `{outcome.mlflow_run_id}`.")
-    return "\n".join(lines) + "\n"
+    text = "\n".join(lines) + "\n"
+    if outcome.explanation is not None:
+        text += "\n" + explain.markdown(
+            outcome.explanation, title="What drives the challenger's prices (SHAP)", subject="On the test week's "
+        )
+    return text
 
 
 def _row(name: str, m: dict[str, float]) -> str:
@@ -507,7 +524,9 @@ class MlflowTracker:
         for key, value in tags.items():
             client.set_tag(run_id, key, value)
 
-    def record(self, bundle, body, params, metrics, promote) -> str | None:
+    def record(self, bundle, body, params, metrics, promote, files) -> str | None:
+        import tempfile
+
         from mlflow import MlflowClient
 
         mlflow = self._connect()
@@ -517,6 +536,11 @@ class MlflowTracker:
             mlflow.log_metrics({k: float(v) for k, v in metrics.items() if np.isfinite(v)})
             mlflow.set_tags({"version": bundle.version, "promoted": str(promote).lower()})
             mlflow.log_text(body.decode(), f"model/{bundle.version}.json")
+            with tempfile.TemporaryDirectory() as folder:
+                for name, content in files.items():  # aggregates only: the SHAP chart and table
+                    local = Path(folder) / Path(name).name
+                    local.write_bytes(content)
+                    mlflow.log_artifact(str(local), Path(name).parent.as_posix())
             run_id = run.info.run_id
         client = MlflowClient()
         with contextlib.suppress(Exception):  # already registered

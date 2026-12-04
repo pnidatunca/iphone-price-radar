@@ -4,9 +4,9 @@ The price model of Phase 3 (plan 11) estimates what an offer should cost from wh
 age. The production model will flag offers priced clearly below that (deals). This page describes the training set,
 the models built so far and how they are tested, and gives the latest results.
 
-Status (3.12.2026): training set, M0, M1, M2 and M2-ns (LightGBM with monotonic constraints), M2-ns's conformal
+Status (4.12.2026): training set, M0, M1, M2 and M2-ns (LightGBM with monotonic constraints), M2-ns's conformal
 intervals and the deal rule, all in the rolling backtest; M2-ns trained weekly, promoted by a champion/challenger rule
-and scoring every offer each night.
+and scoring every offer each night; a weekly drift report and SHAP explanations.
 
 ## Training set
 
@@ -107,8 +107,9 @@ workflows off after 60 days without activity).
 
 **Nightly scoring** (the `Score` step of `daily-pipeline`; `python -m price_radar.model.score`). The champion prices
 every in-stock offer of the day: expected price and the 80% and 95% bounds in lira at the day's rate, the deal score
-and the deal flag of K10 (outliers are never deals), and a thin-segment note (K30). The rows go to `ml.offer_scores`,
-kept 30 days. Telegram gets the counts and the five largest deals by model, storage and condition, never a seller.
+and the deal flag of K10 (outliers are never deals), a thin-segment note (K30) and, for deals, the explanation
+below. The rows go to `ml.offer_scores`, kept 30 days. Telegram gets the counts and the five largest deals by model,
+storage and condition, never a seller.
 
 **Monitoring.** The pairs first seen each night are priced before any model trains on them, so the champion's error
 on them (fresh error) is measured, not estimated; it goes to `ops.model_monitoring` with the day's deal counts. An
@@ -119,14 +120,30 @@ has more than three times the median deals of the 14 days before (and more than 
 pairs first seen in the last 7 days are compared with those first seen in the 28 days before, column by column,
 with a Population Stability Index (K18: our own calculation, no Evidently): the eight features, the dollar price
 and the champion's expected price. A numeric column with more than 20 distinct values is cut at the reference
-weeks' deciles, the others are compared value by value; age, which grows every day by construction, is compared in
-whole years (cut at deciles, the first run gave it a PSI of 2.4 with the same mix of models); and a share of zero counts as 0.0001 so that a model new
-this week raises the PSI without making it infinite. Below 0.1 is stable, 0.1-0.2 moderate and above 0.2 drift,
-which goes to Telegram as a warning. Each column's PSI, status and largest change (the bin or value whose share
-moved most) go to `ops.drift_reports`, to the week's MLflow run (`psi_<column>`, `psi_max`) and to the weekly
-report. The plan puts the weekly summary in `ops.model_monitoring`; that table has one row per day, which the
-nightly scoring replaces, so the weekly figures have a table of their own. A manual run with `drift_only` reports
-on the latest week without training or committing.
+weeks' deciles, the others are compared value by value. Age grows every day by construction, so it is compared in
+whole years: cut at deciles, the first run gave it a PSI of 2.4 with the same mix of models. A share of zero counts
+as 0.0001, so a model new this week raises the PSI without making it infinite. Below 0.1 is stable, 0.1-0.2
+moderate and above 0.2 drift, which goes to Telegram as a warning. Each column's PSI, status and largest change
+(the bin or value whose share moved most) go to `ops.drift_reports`, to the week's MLflow run (`psi_<column>`,
+`psi_max`) and to the weekly report. The plan puts the weekly summary in `ops.model_monitoring`; that table has one
+row per day, which the nightly scoring replaces, so the weekly figures have a table of their own.
+
+**Explanations** (plan 11.9; `price_radar.model.explain`). SHAP values come from LightGBM itself (TreeSHAP,
+`pred_contrib`), so no other library is needed: for each pair, one value per feature and a base value (the model's
+mean prediction) that add up to its prediction. The model predicts the log price, so the values multiply in prices:
+an expected price is the base price times (1 + effect) for every feature, and a deal's explanation reads "Pro Max
+series +22%, 256 GB +8%, condition İyi −6%".
+- **Each training** reports the challenger's values on its test week: the mean size of each feature's effect, by
+  group of features and by condition, series, storage and SIM, in the weekly report. MLflow gets the same table,
+  a chart and `shap_<feature>` metrics.
+- **Each night** every deal keeps its explanation in `ml.offer_scores.explanation` (JSON): the base price in dollars
+  and lira and every feature's effect, largest first.
+
+Generation, series, US launch price and age all follow from which phone it is. The model may use any of them for the
+same difference, and SHAP splits the credit between them, so their sum ("the phone") means more than any one of them.
+
+A manual run of `weekly-retrain` with `reports_only` reports on the latest week without training or committing: the
+drift and the champion's SHAP values on the pairs first seen in the last 7 days.
 
 **Rolling back** is moving the champion flag to an earlier version; the next night scores with it:
 
