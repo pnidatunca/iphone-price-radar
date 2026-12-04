@@ -115,6 +115,18 @@ on them (fresh error) is measured, not estimated; it goes to `ops.model_monitori
 alert goes out when the 7-day mean fresh error exceeds 1.5 times the champion's MAPE on its test week, and when a day
 has more than three times the median deals of the 14 days before (and more than 10).
 
+**Drift** (the `Drift` step of `weekly-retrain`, after the training; `python -m price_radar.model.drift`). The
+pairs first seen in the last 7 days are compared with those first seen in the 28 days before, column by column,
+with a Population Stability Index (K18: our own calculation, no Evidently): the eight features, the dollar price
+and the champion's expected price. A numeric column with more than 20 distinct values is cut at the reference
+weeks' deciles, the others are compared value by value, and a share of zero counts as 0.0001 so that a model new
+this week raises the PSI without making it infinite. Below 0.1 is stable, 0.1-0.2 moderate and above 0.2 drift,
+which goes to Telegram as a warning. Each column's PSI, status and largest change (the bin or value whose share
+moved most) go to `ops.drift_reports`, to the week's MLflow run (`psi_<column>`, `psi_max`) and to the weekly
+report. The plan puts the weekly summary in `ops.model_monitoring`; that table has one row per day, which the
+nightly scoring replaces, so the weekly figures have a table of their own. A manual run with `drift_only` reports
+on the latest week without training or committing.
+
 **Rolling back** is moving the champion flag to an earlier version; the next night scores with it:
 
 ```sql

@@ -488,13 +488,29 @@ class MlflowTracker:
         self.owner = repository.split("/")[0]
         self._token = token
 
-    def record(self, bundle, body, params, metrics, promote) -> str | None:
+    def _connect(self):
         import mlflow
-        from mlflow import MlflowClient
 
         os.environ["MLFLOW_TRACKING_USERNAME"] = self.owner
         os.environ["MLFLOW_TRACKING_PASSWORD"] = self._token
         mlflow.set_tracking_uri(self.uri)
+        return mlflow
+
+    def add(self, run_id: str, metrics: dict[str, float], tags: dict[str, str]) -> None:
+        """Metrics and tags added to an earlier run (the weekly drift report to the week's training)."""
+        from mlflow import MlflowClient
+
+        self._connect()
+        client = MlflowClient()
+        for key, value in metrics.items():
+            client.log_metric(run_id, key, float(value))
+        for key, value in tags.items():
+            client.set_tag(run_id, key, value)
+
+    def record(self, bundle, body, params, metrics, promote) -> str | None:
+        from mlflow import MlflowClient
+
+        mlflow = self._connect()
         mlflow.set_experiment("iphone-price-radar")
         with mlflow.start_run(run_name=f"M2-ns {bundle.version}") as run:
             mlflow.log_params(params)

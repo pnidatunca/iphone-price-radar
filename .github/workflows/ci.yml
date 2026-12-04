@@ -23,8 +23,8 @@ jobs:
   dbt:
     # The dbt project on a throwaway PostgreSQL 18 (Neon's version) with synthetic offers: two incremental builds, the
     # figures they give, and a full rebuild that must give the same marts (tests/test_dbt_models.py); then the retention
-    # step and the archive's restore (tests/test_retention.py) and the model's tables (tests/test_production.py), in
-    # databases of their own on the same server. No secret is used.
+    # step and the archive's restore (tests/test_retention.py) and the model's tables (tests/test_production.py,
+    # tests/test_drift.py), in databases of their own on the same server. No secret is used.
     # The documentation site is built from the same server, so it names no production database or role.
     runs-on: ubuntu-latest
     permissions:
@@ -48,7 +48,7 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked --group report --group model  # charts from the test analyses; the model's tests
       - name: dbt models, retention, restore and the model's tables
-        run: uv run pytest -q tests/test_dbt_models.py tests/test_retention.py tests/test_production.py
+        run: uv run pytest -q tests/test_dbt_models.py tests/test_retention.py tests/test_production.py tests/test_drift.py
       - name: dbt docs
         # One self-contained page (static_index.html). Before anything is published, every generated file is checked:
         # no Neon host, database, role or password, no connection string, and no database or owner name but the
