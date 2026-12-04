@@ -29,6 +29,11 @@ model = [
     "numpy>=2.0",
     "pandas>=2.2",
 ]
+notebook = [
+    "ipykernel>=6.29",
+    "nbclient>=0.10",
+    "nbformat>=5.10",
+]
 report = [
     "matplotlib>=3.9",
 ]

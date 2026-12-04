@@ -185,7 +185,11 @@ and promotes it under a fixed rule (model files in the private DagsHub storage, 
 each deal's expected price with SHAP ("Pro Max series +22%, 256 GB +8%") and measures its error on the prices first
 seen that day, and every week a drift report compares the week's offers, prices and predictions with the four weeks
 before (PSI). [docs/model.md](docs/model.md) describes the method and the results; the
-[model card](docs/model_card.md) says what the model is for, how well it works and where it fails.
+[model card](docs/model_card.md) says what the model is for, how well it works and where it fails. The
+[EDA notebook](notebooks/eda.ipynb) shows the data behind the model's choices: why a pair is a training row, the log
+dollar price as the target, depreciation, what storage, condition and SIM are worth, how the features overlap, and the
+seller's share of the price. The manual `eda` workflow runs it on a runner's extract, checks that its outputs are
+aggregates only and commits it.
 
 The Streamlit app in `app/` is the public live view of the marts (plan 13): the Market page shows the day's figures,
 the price index, depreciation by model age and the price of each condition. It reads the marts only, through a

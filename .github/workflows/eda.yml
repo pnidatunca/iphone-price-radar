@@ -1,0 +1,52 @@
+name: eda
+
+# The exploratory analysis of the price model's data (plan 11.1): the offers are extracted on the runner, the notebook
+# notebooks/eda.ipynb runs on them (python -m price_radar.analysis.notebook) and is committed with its outputs. The
+# runner writes the notebook only if its outputs pass the check: no error, nothing on stderr, no column that
+# identifies a seller or an offer and no offer key (K12, K22). The extract holds seller ids and never leaves the
+# runner: it is neither committed nor uploaded, and only the extract step sees the database secret.
+
+on:
+  workflow_dispatch:
+    inputs:
+      end:
+        description: last day of the extract, YYYY-MM-DD (empty = the latest day built)
+        type: string
+        default: ""
+
+permissions:
+  contents: write  # to commit the notebook
+
+concurrency:
+  # Not while the nightly run rebuilds the tables the extract reads.
+  group: daily-pipeline
+  cancel-in-progress: false
+
+jobs:
+  eda:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.2.0
+      - name: Install dependencies
+        run: uv sync --locked --group model --group report --group notebook
+      - name: Extract the offers
+        env:
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+          END: ${{ inputs.end }}
+        run: |
+          args=(--out "$RUNNER_TEMP/offers/offer_daily.parquet")
+          if [ -n "$END" ]; then args+=(--end "$END"); fi
+          uv run python -m price_radar.model.dataset extract "${args[@]}"
+      - name: Run the notebook
+        run: uv run python -m price_radar.analysis.notebook notebooks/eda.ipynb --data "$RUNNER_TEMP/offers/offer_daily.parquet"
+      - name: Commit the notebook
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add notebooks/eda.ipynb
+          if git diff --cached --quiet; then echo "notebook unchanged"; exit 0; fi
+          git commit -m "Run the EDA notebook $(date -u +%Y-%m-%d)"
+          git pull --rebase --quiet
+          git push

@@ -232,13 +232,17 @@ def seller_bins(rows: Rows) -> tuple[list[float], dict[str, list[int]], list[flo
     return edges, counts, platform
 
 
-def figure(theme: Theme, height: float, title: str, subtitle: str) -> tuple[Figure, Axes]:
+def headed(theme: Theme, height: float, title: str, subtitle: str) -> Figure:
+    """An empty figure with the title and the subtitle above the space for the plot."""
     fig = Figure(figsize=(WIDTH, height), facecolor=theme.surface, layout="constrained")
     fig.get_layout_engine().set(rect=(0, 0, 1, 1 - HEADER / height), w_pad=0.12, h_pad=0.1)
     left = 0.14 / WIDTH
     fig.text(left, 1 - 0.34 / height, title, color=theme.ink, fontsize=12, fontweight="bold")
     fig.text(left, 1 - 0.6 / height, subtitle, color=theme.ink_2, fontsize=9)
-    ax = fig.add_subplot()
+    return fig
+
+
+def style(ax: Axes, theme: Theme) -> None:
     ax.set_facecolor(theme.surface)
     for side in ax.spines.values():
         side.set_visible(False)
@@ -246,7 +250,24 @@ def figure(theme: Theme, height: float, title: str, subtitle: str) -> tuple[Figu
     ax.xaxis.label.set_color(theme.ink_2)
     ax.yaxis.label.set_color(theme.ink_2)
     ax.set_axisbelow(True)
+
+
+def figure(theme: Theme, height: float, title: str, subtitle: str) -> tuple[Figure, Axes]:
+    fig = headed(theme, height, title, subtitle)
+    ax = fig.add_subplot()
+    style(ax, theme)
     return fig, ax
+
+
+def panels(
+    theme: Theme, height: float, title: str, subtitle: str, rows: int = 1, cols: int = 1, **kwargs
+) -> tuple[Figure, list[Axes]]:
+    """A figure of rows x cols plots under one title (kwargs go to Figure.subplots, such as sharex)."""
+    fig = headed(theme, height, title, subtitle)
+    axes = list(fig.subplots(rows, cols, squeeze=False, **kwargs).flat)
+    for ax in axes:
+        style(ax, theme)
+    return fig, axes
 
 
 def baseline(ax: Axes, theme: Theme) -> None:
