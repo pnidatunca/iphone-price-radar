@@ -168,7 +168,7 @@ def test_a_cut_price_is_a_deal_and_the_message_names_no_seller(daily, trained):
     s = scored.scores
     assert s.loc[~s["is_deal"], "explanation"].isna().all()  # deals only
     item = json.loads(s.set_index("offer_key").loc[key, "explanation"])
-    assert item["base_tl"] > 0 and len(item["effects"]) == 8 and "seller" not in json.dumps(item).lower()
+    assert item["base_tl"] > 0 and len(item["effects"]) == 7 and "seller" not in json.dumps(item).lower()
     text = score.message(scored)
     assert "Top deals:" in text and "below" in text
     assert key not in text and "seller" not in text.lower()

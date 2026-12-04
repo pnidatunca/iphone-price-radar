@@ -330,7 +330,7 @@ def week(
     m2 = seller_metrics(pairs)
     params = {
         "model": "M2-ns",
-        "features": "generation, storage_gb, age_years, us_launch_price_usd, series, condition_raw, sim_type, color",
+        "features": ", ".join([*bundle.model.numeric, *bundle.model.categorical]),
         "rounds": bundle.model.rounds,
         "train_start": bundle.train_start.isoformat(),
         "train_end": bundle.train_end.isoformat(),

@@ -448,15 +448,18 @@ def test_m2_learns_the_seller_and_m2_ns_does_not():
     assert np.isfinite(m2_ns.predict(unseen)).all()
 
 
-def test_a_feature_left_out_is_not_read_and_old_files_still_load():
+def test_the_colour_is_left_out_and_older_files_with_it_still_load():
     pairs = boosted_pairs(400, seed=9, noise=0.05)
-    model = models.MODELS["M2-ns-no-colour"]().fit(pairs)
+    model = models.Boosted().fit(pairs)
     assert "color" not in model.matrix(pairs).columns and "color" not in model.categories
     again = models.Boosted.from_dict(model.to_dict())
     assert again.drop == ("color",) and np.allclose(again.predict(pairs), model.predict(pairs))
-    old = models.Boosted().fit(pairs).to_dict()
-    del old["drop"]  # a file written before the option
-    assert models.Boosted.from_dict(old).drop == ()
+    old = models.MODELS["M2-ns-colour"]().fit(pairs)
+    assert "color" in old.matrix(pairs).columns
+    data = old.to_dict()
+    del data["drop"]  # a file written before 4.12.2026
+    loaded = models.Boosted.from_dict(data)
+    assert loaded.drop == () and np.allclose(loaded.predict(pairs), old.predict(pairs))
 
 
 def test_the_conformal_interval_holds_its_coverage_on_new_pairs():

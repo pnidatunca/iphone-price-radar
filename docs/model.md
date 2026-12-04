@@ -35,7 +35,9 @@ it. `data/` and `*.parquet` are never committed (K12), and no workflow uploads t
 | M2-ns | LightGBM with monotonic constraints, without the seller: the production model for valuations and deals (K16) | Done |
 | M2 | M2-ns with the seller as a feature; for seller premiums only | Done |
 
-M2-ns reads generation, storage, age, the US launch price, the series, the condition, the SIM type and the colour.
+M2-ns reads generation, storage, age, the US launch price, the series, the condition and the SIM type. The colour
+was left out on 4.12.2026 (see Results): colour names belong to one model each, so the model used it for which phone
+it is.
 It may not price a phone higher for being older, nor lower for more storage or a dearer launch price, all else equal
 (monotonic constraints, plan 11.4). The condition is a category: Getmobil's Premium+, Mükemmel and Premium share one
 level of the common scale but not one price.
@@ -118,8 +120,8 @@ has more than three times the median deals of the 14 days before (and more than 
 
 **Drift** (the `Drift` step of `weekly-retrain`, after the training; `python -m price_radar.model.drift`). The
 pairs first seen in the last 7 days are compared with those first seen in the 28 days before, column by column,
-with a Population Stability Index (K18: our own calculation, no Evidently): the eight features, the dollar price
-and the champion's expected price. A numeric column with more than 20 distinct values is cut at the reference
+with a Population Stability Index (K18: our own calculation, no Evidently): the model's features and the colour,
+the dollar price and the champion's expected price. A numeric column with more than 20 distinct values is cut at the reference
 weeks' deciles, the others are compared value by value. Age grows every day by construction, so it is compared in
 whole years: cut at deciles, the first run gave it a PSI of 2.4 with the same mix of models. A share of zero counts
 as 0.0001, so a model new this week raises the PSI without making it infinite. Below 0.1 is stable, 0.1-0.2
@@ -173,6 +175,19 @@ runs 47073356271 and 47074034335).
   sellers of the same phone that no feature captures; its cheap end is what deal detection looks for (K16).
 - **Recency weights did not help.** M2-ns-recent (a pair weighs half per 21 days before the cutoff) gave the same MAPE
   (6.9%), a bias of 1.2% and no steadier coverage. M2-ns stays unweighted.
+- **The colour was a proxy, and is left out.** The first SHAP report on the champion (pairs first seen 28.11-4.12)
+  gave the colour a mean effect of 10.9%, second only to age (42.3%) and above the launch price (7.6%). A colour adds
+  little to a phone's price, but Apple names the colours anew for most models, so a colour name tells the model which
+  phone it is. Without it, on the four test weeks up to 4.12 (6,313 new pairs, backtest run 47304114146):
+
+  | M2-ns | MAPE | MdAPE | MAE | Bias |
+  |---|---|---|---|---|
+  | with the colour | 6.9% | 4.8% | 4,392 TL | +0.7% |
+  | **without** | **6.9%** | **4.7%** | 4,428 TL | **+0.2%** |
+
+  The same error with less bias and one feature fewer, and the explanations no longer credit the colour for the
+  phone. The challengers trained from 7.12.2026 leave it out (`LEFT_OUT` in `models.py`); the champion of 3.12 reads
+  it until one of them replaces it under the promotion rule. `M2-ns-colour` repeats the experiment.
 
 M2-ns's intervals on new pairs (median width against the expected price):
 

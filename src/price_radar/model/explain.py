@@ -33,12 +33,11 @@ import numpy as np
 import pandas as pd
 
 from price_radar.model import dataset
-from price_radar.model.models import CATEGORICAL, NUMERIC, Boosted
+from price_radar.model.models import Boosted
 
 log = logging.getLogger(__name__)
 
 BASE = "base"
-FEATURES = (*NUMERIC, *CATEGORICAL)
 PHONE = ("generation", "series", "us_launch_price_usd", "age_years")  # all follow from which phone it is
 GROUPS = {
     "the phone (generation, series, launch price, age)": PHONE,

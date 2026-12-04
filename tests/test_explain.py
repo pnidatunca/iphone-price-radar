@@ -10,7 +10,9 @@ import numpy as np  # noqa: E402
 from test_model import market  # noqa: E402
 
 from price_radar.model import dataset, explain  # noqa: E402
-from price_radar.model.models import Boosted  # noqa: E402
+from price_radar.model.models import NUMERIC, Boosted  # noqa: E402
+
+FEATURES = (*NUMERIC, "series", "condition_raw", "sim_type")  # the colour is left out
 
 
 @pytest.fixture(scope="module")
@@ -26,7 +28,7 @@ def model(pairs) -> Boosted:
 def test_the_values_add_up_to_the_prediction(pairs, model):
     contrib = explain.contributions(model, pairs)
 
-    assert list(contrib.columns) == [*explain.FEATURES, explain.BASE]
+    assert list(contrib.columns) == [*FEATURES, explain.BASE]
     assert np.allclose(contrib.sum(axis=1), model.predict(pairs))
     assert contrib[explain.BASE].nunique() == 1  # one base value: the model's mean prediction
 
@@ -40,7 +42,7 @@ def test_the_base_price_times_the_effects_is_the_expected_price(pairs, model):
         assert product == pytest.approx(price, rel=0.005)  # effects are rounded to 0.1%
         sizes = [abs(e["pct"]) for e in item["effects"]]
         assert sizes == sorted(sizes, reverse=True)
-        assert {e["feature"] for e in item["effects"]} == set(explain.FEATURES)
+        assert {e["feature"] for e in item["effects"]} == set(FEATURES)
 
 
 def test_the_effects_follow_the_market(pairs, model):
@@ -51,9 +53,9 @@ def test_the_effects_follow_the_market(pairs, model):
     assert by["condition_raw", "Premium+"] > by["condition_raw", "Mükemmel"] > by["condition_raw", "İyi"]
     assert by["storage_gb", 256] > 0 > by["storage_gb", 128]
     assert list(result.features["mean_abs_pct"]) == sorted(result.features["mean_abs_pct"], reverse=True)
-    assert set(result.features["feature"]) == set(explain.FEATURES)
+    assert set(result.features["feature"]) == set(FEATURES)
     assert set(result.groups["group"]) == set(explain.GROUPS)
-    assert set(result.metrics()) == {f"shap_{f}" for f in explain.FEATURES}
+    assert set(result.metrics()) == {f"shap_{f}" for f in FEATURES}
     assert result.pairs == len(pairs) and result.base_usd > 0
 
 

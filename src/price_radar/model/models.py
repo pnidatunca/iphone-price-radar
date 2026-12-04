@@ -131,10 +131,14 @@ class LogLinear:
 # constraints keep what is known from being unlearned on thin data: an older phone is not dearer, nor is one with more
 # storage or a dearer launch price, all else equal. The condition is a category, not the common scale: Getmobil's
 # Premium+, Mükemmel and Premium share one level (ref.condition_map) but differ in price. Generation is left free.
+# The colour is left out (LEFT_OUT): colour names belong to one model each, so SHAP found the colour standing in for
+# which phone it is (a mean effect of 11%, second to age), and without it the backtest gave the same error with less
+# bias (4.12.2026). The drift report still compares it.
 NUMERIC = ("generation", "storage_gb", "age_years", "us_launch_price_usd")
 CATEGORICAL = ("series", "condition_raw", "sim_type", "color")
 SELLER = "seller_id"  # M2 only (K16)
 MONOTONE = {"storage_gb": 1, "age_years": -1, "us_launch_price_usd": 1}
+LEFT_OUT = ("color",)
 PARAMS: dict[str, Any] = {
     "learning_rate": 0.05,
     "num_leaves": 31,
@@ -173,7 +177,7 @@ class Boosted:
 
     With `half_life_days`, a pair first seen that many days before the cutoff weighs half as much as one seen on it:
     prices drift (the index fell about 3% a month in November 2026), and recent pairs say more about the next week.
-    `drop` leaves features out, for experiments.
+    `drop` names the features left out: the colour by default (see LEFT_OUT).
     """
 
     seller: bool = False
@@ -182,7 +186,7 @@ class Boosted:
     alpha: float | None = None
     rounds: int = ROUNDS
     half_life_days: float | None = None
-    drop: tuple[str, ...] = ()
+    drop: tuple[str, ...] = LEFT_OUT
     booster: lgb.Booster | None = None
     categories: dict[str, list[str]] = field(default_factory=dict)
 
@@ -244,7 +248,7 @@ class Boosted:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Boosted:
         model = cls(**{key: data[key] for key in ("name", "seller", "objective", "alpha", "rounds", "half_life_days")})
-        model.drop = tuple(data.get("drop", ()))  # older files have no "drop"
+        model.drop = tuple(data.get("drop", ()))  # files written before 4.12.2026 read every feature
         model.categories = {column: list(values) for column, values in data["categories"].items()}
         model.booster = lgb.Booster(model_str=data["booster"])
         return model
@@ -313,6 +317,6 @@ MODELS: dict[str, Callable[[], Model]] = {
     "M1": LogLinear,
     "M2-ns": Boosted,
     "M2-ns-recent": partial(Boosted, half_life_days=21.0, name="M2-ns-recent"),  # an experiment
-    "M2-ns-no-colour": partial(Boosted, drop=("color",), name="M2-ns-no-colour"),  # an experiment (colour as a proxy)
+    "M2-ns-colour": partial(Boosted, drop=(), name="M2-ns-colour"),  # the experiment of 4.12.2026: with the colour
     "M2": partial(Boosted, seller=True, name="M2"),
 }
