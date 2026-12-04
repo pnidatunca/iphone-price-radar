@@ -40,6 +40,9 @@ call an offer cheap only against its own seller's prices; a deal is an offer che
   median) are left out of training and testing.
 - Device facts (generation, series, release date, US launch price) come from a seed with a source for every row
   (`dbt/seeds/devices.csv`).
+- **What the data look like** ([EDA notebook](../notebooks/eda.ipynb), 12.10-4.12.2026): 13,454 pairs of 5,919
+  offers, 104 devices and 352 sellers; no missing value in the features; 2 outliers. The device explains 96% of the
+  variance of the log price, and the seller more than half of what the device, condition and week leave.
 
 ## Evaluation
 
