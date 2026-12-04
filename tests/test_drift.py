@@ -59,6 +59,19 @@ def test_a_numeric_column_with_few_values_is_compared_value_by_value():
     assert result.method == "values" and result.psi == pytest.approx(0.0)
 
 
+def test_ageing_alone_is_not_drift():
+    """Ten models, one with half the offers, listed every day: their age grows by the days that pass, the mix stays."""
+    released = np.repeat([0.3, 1.2, 1.6, 2.5, 3.1, 4.4, 5.6, 6.2, 7.5, 8.4], [15] * 4 + [165] + [15] * 5)
+    reference = pd.Series([age + day / 365.25 for day in range(28) for age in released])
+    current = pd.Series([age + day / 365.25 for day in range(28, 35) for age in released])
+
+    deciles = drift.column_drift("other", reference, current)
+    result = drift.column_drift("age_years", reference, current)
+    assert deciles.status == "drift"  # why age is not cut at deciles
+    assert result.method == "whole years" and result.status == "stable"
+    assert result.largest.endswith("years")
+
+
 def test_the_last_week_is_compared_with_the_four_before(pairs):
     sizes = []
 

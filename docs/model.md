@@ -119,7 +119,8 @@ has more than three times the median deals of the 14 days before (and more than 
 pairs first seen in the last 7 days are compared with those first seen in the 28 days before, column by column,
 with a Population Stability Index (K18: our own calculation, no Evidently): the eight features, the dollar price
 and the champion's expected price. A numeric column with more than 20 distinct values is cut at the reference
-weeks' deciles, the others are compared value by value, and a share of zero counts as 0.0001 so that a model new
+weeks' deciles, the others are compared value by value; age, which grows every day by construction, is compared in
+whole years (cut at deciles, the first run gave it a PSI of 2.4 with the same mix of models); and a share of zero counts as 0.0001 so that a model new
 this week raises the PSI without making it infinite. Below 0.1 is stable, 0.1-0.2 moderate and above 0.2 drift,
 which goes to Telegram as a warning. Each column's PSI, status and largest change (the bin or value whose share
 moved most) go to `ops.drift_reports`, to the week's MLflow run (`psi_<column>`, `psi_max`) and to the weekly

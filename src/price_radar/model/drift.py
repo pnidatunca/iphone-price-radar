@@ -10,10 +10,13 @@ compared rows are the offer-price pairs the model trains and is tested on (outli
 features, the dollar price and the champion's expected dollar price.
 
 A numeric column with more than 20 distinct values in the reference weeks is cut at their deciles; the others
-(generation, storage and the text columns) are compared value by value. PSI = sum over the bins of (this week's share
-- the reference share) x ln(this week's share / the reference share). A share of zero counts as 0.0001, so a value new
-this week (a new model) raises the PSI without making it infinite. Below 0.1 is stable, 0.1-0.2 moderate and above 0.2
-drift, which is reported (plan 12.4).
+(generation, storage and the text columns) are compared value by value. The device's age grows every day by
+construction, so it is compared in whole years: the deciles of four weeks are a few days wide and a week later every
+offer has aged out of its bin (the first run gave age a PSI of 2.4 with the same mix of models).
+
+PSI = sum over the bins of (this week's share - the reference share) x ln(this week's share / the reference share). A
+share of zero counts as 0.0001, so a value new this week (a new model) raises the PSI without making it infinite.
+Below 0.1 is stable, 0.1-0.2 moderate and above 0.2 drift, which is reported (plan 12.4).
 
 The figures go to ops.drift_reports, one row per column and week (the plan puts the weekly summary in
 ops.model_monitoring, whose row per day the nightly scoring replaces, so the weekly figures have a table of their own),
@@ -46,6 +49,7 @@ REFERENCE_DAYS = 28  # plan 12.4: the four weeks before
 PREDICTION = "predicted_usd"
 COLUMNS = (*NUMERIC, *CATEGORICAL, "price_usd", PREDICTION)
 MAX_VALUES = 20  # a numeric column with more distinct values in the reference is cut at its deciles
+WHOLE_YEARS = ("age_years",)  # grows every day by construction: compared in whole years
 BINS = 10
 FLOOR = 1e-4  # the share a bin without rows counts as
 MODERATE, DRIFT = 0.1, 0.2  # plan 12.4: above 0.2 is reported
@@ -122,8 +126,16 @@ def shares(reference: pd.Series, current: pd.Series) -> tuple[pd.Series, pd.Seri
     return ref.reindex(index, fill_value=0.0), cur.reindex(index, fill_value=0.0), "values"
 
 
+def whole_years(ages: pd.Series) -> pd.Series:
+    years = np.floor(ages.dropna().to_numpy(dtype="float64")).astype(int)
+    return pd.Series([f"{y}–{y + 1} years" for y in years], dtype="object")
+
+
 def column_drift(column: str, reference: pd.Series, current: pd.Series) -> ColumnDrift:
+    if column in WHOLE_YEARS:
+        reference, current = whole_years(reference), whole_years(current)
     ref, cur, method = shares(reference, current)
+    method = "whole years" if column in WHOLE_YEARS else method
     r, c = np.maximum(ref.to_numpy(), FLOOR), np.maximum(cur.to_numpy(), FLOOR)
     parts = (c - r) * np.log(c / r)
     k = int(np.argmax(parts))
