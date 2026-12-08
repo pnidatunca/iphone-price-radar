@@ -191,10 +191,14 @@ dollar price as the target, depreciation, what storage, condition and SIM are wo
 seller's share of the price. The manual `eda` workflow runs it on a runner's extract, checks that its outputs are
 aggregates only and commits it.
 
-The Streamlit app in `app/` is the public live view of the marts (plan 13): the Market page shows the day's figures,
-the price index, depreciation by model age and the price of each condition. It reads the marts only, through a
-read-only database role, and caches them for two hours; [docs/streamlit.md](docs/streamlit.md) describes the role and
-the deployment on Streamlit Community Cloud. Run it locally with
+The Streamlit app in `app/` is the public live view of the marts (plan 13). The Market page shows the day's figures,
+the price index, depreciation by model age and the price of each condition. Deal radar lists the latest day's deals
+with filters, a link to each offer and why the model expects more; Valuation gives the expected price and 80% range
+of a chosen model, storage and condition with its explanation; Model health shows the model in production, its
+error on new prices night by night, the weekly trainings and the drift report. It reads the marts only, through a
+read-only database role (the model's tables reach it through views), and caches them for two hours;
+[docs/streamlit.md](docs/streamlit.md) describes the role and the deployment on Streamlit Community Cloud. Run it
+locally with
 `uv run --group app streamlit run app/streamlit_app.py` and `RADAR_READER_URL` set.
 
 `dbt/seeds/devices.csv` is the device reference: one row per model and storage size from the iPhone X on, with

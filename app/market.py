@@ -9,17 +9,16 @@ aggregates are shown, no offers or sellers (K12, K22).
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from datetime import date, timedelta
 
 import altair as alt
 import pandas as pd
 import streamlit as st
+from common import CACHE_TTL, INK, SERIES, DataUnavailable, read, theme
 
 PLATFORM = "getmobil"
 REFERENCE_CONDITION = "Mükemmel"
-CACHE_TTL = timedelta(hours=2)
 QUERIES = {
     "market": """
         select snapshot_date, offer_count, seller_count, model_count, median_price_tl::float8 as median_price_tl,
@@ -50,40 +49,11 @@ QUERIES = {
             and snapshot_date > (select max(snapshot_date) - 7 from marts.daily_segment_prices)
     """,
 }
-# Two series of the dataviz reference palette (blue, orange), stepped per theme.
-SERIES = {"light": ("#2a78d6", "#eb6834"), "dark": ("#3987e5", "#d95926")}
-INK = {"light": "#52514e", "dark": "#c3c2b7"}
-
-
-class DataUnavailable(RuntimeError):
-    """The marts could not be read (no secret, no connection, no data yet)."""
-
-
-def reader_url() -> str | None:
-    try:
-        url = st.secrets.get("RADAR_READER_URL")
-    except FileNotFoundError:  # no secrets file at all (a local run)
-        url = None
-    return url or os.environ.get("RADAR_READER_URL")
 
 
 @st.cache_data(ttl=CACHE_TTL, show_spinner="Reading the marts…")
 def load_marts() -> dict[str, pd.DataFrame]:
-    import psycopg  # imported here so the page renders its error without a driver
-
-    url = reader_url()
-    if not url:
-        raise DataUnavailable("RADAR_READER_URL is not set")
-    try:
-        with psycopg.connect(url, connect_timeout=20) as conn:
-            frames = {}
-            for name, sql in QUERIES.items():
-                cursor = conn.execute(sql, {"platform": PLATFORM})
-                columns = [column.name for column in cursor.description]
-                frames[name] = pd.DataFrame(cursor.fetchall(), columns=columns)
-    except psycopg.Error as err:
-        raise DataUnavailable(type(err).__name__) from None  # the message may name the host
-    return frames
+    return read(QUERIES, {"platform": PLATFORM})
 
 
 @dataclass(frozen=True)
@@ -170,11 +140,6 @@ def condition_differences(conditions: pd.DataFrame) -> pd.DataFrame:
         difference_pct=("median_difference_pct", "median"), pairs=("pairs", "sum")
     )
     return result.rename(columns={"condition_raw": "condition"}).sort_values("difference_pct", ascending=False)
-
-
-def theme() -> str:
-    kind = getattr(getattr(st.context, "theme", None), "type", None)
-    return "dark" if kind == "dark" else "light"
 
 
 def index_chart(index: pd.DataFrame, mode: str) -> alt.LayerChart:

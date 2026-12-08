@@ -1,8 +1,22 @@
 # The Streamlit app
 
-The app (`app/streamlit_app.py`) is the public live view of the analytics layer (plan 13, K14). Phase 2 ships the
-Market page. It reads the `marts` schema only, with a database role that can do nothing else, and keeps what it read
-for two hours, so visitors do not keep Neon's compute awake.
+The app (`app/streamlit_app.py`) is the public live view of the analytics layer and the price model (plan 13). It
+reads the `marts` schema only, with a database role that can do nothing else, and keeps what it read for two hours, so
+visitors do not keep Neon's compute awake.
+
+| Page | Module | Reads |
+|---|---|---|
+| Market (K14) | `app/market.py` | `daily_market`, `price_index`, `daily_segment_prices`, `daily_condition_premiums` |
+| Deal radar (K10) | `app/deals.py` | `deal_radar`, `model_monitoring` |
+| Valuation | `app/valuation.py` | `valuations`, `model_monitoring` |
+| Model health | `app/health.py` | `model_versions`, `model_monitoring`, `drift_reports` |
+
+The last four marts are views over the tables the model's jobs write (`ml.offer_scores`, `ml.valuations`,
+`ml.model_versions`, `ops.model_monitoring`, `ops.drift_reports`), so they show the nightly scoring as soon as it is
+written; the role reads them through the views and cannot read the tables. The transform creates those tables before
+every build (`price_radar.storage.model_tables`), so the views build on a new database too. Deal radar names no seller
+(K22): its link opens the offer on Getmobil, whose page names it. Valuation looks the choice up in the grid the nightly
+scoring writes, so the app holds neither the model nor a storage token.
 
 ## 1. The read-only role
 
@@ -50,5 +64,5 @@ Community Cloud is never in the repository.
 RADAR_READER_URL="postgresql://..." uv run --group app streamlit run app/streamlit_app.py
 ```
 
-Without the variable the page says that the data cannot be read. `tests/test_app.py` runs the page with synthetic
-marts.
+Without the variable each page says that the data cannot be read. `tests/test_app.py` and
+`tests/test_app_model_pages.py` run the pages with synthetic marts.
