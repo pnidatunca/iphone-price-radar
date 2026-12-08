@@ -109,6 +109,20 @@ def test_the_promotion_rule():
     assert not uncovered.promote and "outside 92-97%" in uncovered.reason
 
 
+def test_a_champion_whose_interval_left_its_band_gives_way_to_an_as_accurate_challenger():
+    # 7.12.2026: the challenger was not 2% better, but the champion's 95% interval covered 91.8% of the new pairs.
+    challenger = {"mape_pct": 6.94, "coverage_95_pct": 94.2}
+    champion = {"mape_pct": 6.99, "coverage_95_pct": 91.8}
+    decision = production.decide(challenger, champion, 0.02)
+    assert (decision.promote, decision.kind) == (True, "promoted")
+    assert "the champion's 91.8% is outside 92-97%" in decision.reason
+    # Not when the challenger is less accurate, not when its own interval is out, not when the champion's is in.
+    assert not production.decide({**challenger, "mape_pct": 7.1}, champion, 0.02).promote
+    assert not production.decide({**challenger, "coverage_95_pct": 97.5}, champion, 0.02).promote
+    assert not production.decide(challenger, {**champion, "coverage_95_pct": 93.0}, 0.02).promote
+    assert not production.decide(challenger, {"mape_pct": 6.99}, 0.02).promote  # no coverage recorded
+
+
 def test_the_first_model_becomes_champion_and_an_equal_one_does_not_replace_it(pairs):
     store, versions, tracker = MemoryStore(), MemoryVersions(), RecordingTracker()
     first = production.week(pairs, versions, store, tracker, rule=RULE, min_improvement=0.02, now=NOW, run_id="r1")

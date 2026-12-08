@@ -1,7 +1,7 @@
 name: score
 
 # The nightly scoring step by hand (python -m price_radar.model.score, docs/model.md): the champion prices one day's
-# offers again into ml.offer_scores and ops.model_monitoring, replacing that day's rows. The nightly daily-pipeline
+# offers again into ml.offer_scores, ml.valuations and ops.model_monitoring, replacing that day's rows. The nightly daily-pipeline
 # run scores every day itself; this is for a day to redo or a check after a promotion.
 
 on:

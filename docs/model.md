@@ -94,7 +94,12 @@ seen in the 83 days before it, and both it and the champion, trained a week earl
 seen in the test week. The challenger is promoted when:
 
 1. its MAPE is at least 2% (relative) below the champion's (`model.promote_min_improvement`), and
-2. its 95% interval covers 92-97% of the new pairs.
+2. its 95% interval covers 92-97% of the new pairs;
+
+or when the champion's 95% interval has left 92-97% on the test week while the challenger's is inside it, at no higher
+MAPE (decided 8.12.2026). On 1-7.12.2026 the challenger was not 2% better (6.94% against 6.99%), but the champion's
+interval covered 91.8% of the new pairs and it flagged 51 deals against the challenger's 16: a champion whose deal
+rule no longer holds should not stay for being about as accurate.
 
 The plan also asks the 80% interval to cover 75-85%. That condition is reported but does not decide: in the backtest
 the 80% interval fell to 70% in the weeks around Black Friday while the 95% one, which the deal rule uses, held, and a

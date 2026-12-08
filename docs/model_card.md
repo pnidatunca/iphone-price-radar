@@ -137,7 +137,9 @@ and MLflow get these figures for every challenger.
 ## Monitoring and maintenance
 
 - **Weekly** (`weekly-retrain`): a challenger is trained and compared with the champion on the last week's new pairs;
-  it is promoted when its MAPE is at least 2% lower and its 95% interval covers 92-97% of them. Then the drift report.
+  it is promoted when its MAPE is at least 2% lower and its 95% interval covers 92-97% of them, or when the
+  champion's 95% interval has left that band and the challenger's is inside it at no higher MAPE. Then the drift
+  report.
 - **Nightly** (`daily-pipeline`): every offer is scored; the champion's error on the pairs first seen that day is
   measured. An alert goes to Telegram when the 7-day mean error exceeds 1.5 times the champion's test MAPE, when a
   day has more than three times the usual deals, and when a feature, the price or the prediction drifts (PSI > 0.2).

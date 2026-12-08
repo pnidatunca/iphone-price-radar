@@ -9,8 +9,10 @@ DATA is the extract of python -m price_radar.model.dataset extract (default data
 on the pairs first seen in the 83 days before it, and both it and the champion are scored on the pairs first seen in
 the test week (K15). The champion trained a week earlier, so neither has seen them. The challenger is promoted when
 its MAPE is at least `model.promote_min_improvement` (2%) lower than the champion's and its 95% interval covers 92-97%
-of the new pairs; the first model is promoted as there is no champion yet. A promoted model is the model that was
-measured: it is not trained again with the test week (plan 12.3).
+of the new pairs. It is also promoted when the champion's 95% interval has left that band on the week and the
+challenger's is inside it, at no higher MAPE: a champion whose deals are no longer trustworthy is not kept for being
+about as accurate (decided 8.12.2026). The first model is promoted as there is no champion yet. A promoted model is
+the model that was measured: it is not trained again with the test week (plan 12.3).
 
 The 80% interval's coverage is reported but does not decide: in the backtest it fell to 70% in the weeks around Black
 Friday while the 95% interval, which the deal rule uses, held (docs/model.md).
@@ -194,6 +196,14 @@ def decide(challenger: dict[str, float], champion: dict[str, float] | None, min_
     )
     if better and covered:
         return Decision(True, "promoted", f"{text}; {coverage}")
+    champion_coverage = champion.get(key)
+    champion_out = champion_coverage is not None and not low <= champion_coverage <= high
+    if covered and champion_out and challenger["mape_pct"] <= champion["mape_pct"]:
+        return Decision(
+            True,
+            "promoted",
+            f"{text}; {coverage}; the champion's {champion_coverage:.1f}% is outside {low:.0f}-{high:.0f}%",
+        )
     why = [] if better else ["not 2% better"]
     why += [] if covered else [f"{coverage} outside {low:.0f}-{high:.0f}%"]
     return Decision(False, "kept", f"{text}; {coverage}; kept the champion: {', '.join(why)}")
