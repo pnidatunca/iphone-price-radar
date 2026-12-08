@@ -13,6 +13,11 @@ segment with fewer than 5 offers in the last 7 days is marked thin and stays lis
 explanation (plan 11.9, price_radar.model.explain): the base price and every feature's effect on the expected price.
 The day's rows replace any earlier scoring of it in ml.offer_scores (kept 30 days by the retention step).
 
+Valuations (plan 13, the Valuation page): every device and condition on sale in the 30 days up to the day is priced as
+a typical offer of its segment: the segment's most common colour and SIM type, the device's age on the day, the day's
+rate. Its expected price, 80% interval and explanation replace the day's rows in ml.valuations, so the app shows a
+valuation without the model.
+
 Fresh error (plan 12.4): the offer-price pairs first seen that day are priced by the champion before any model has
 trained on them, so their error is measured, not estimated. The day's figures go to ops.model_monitoring. A problem is
 reported when the 7-day mean MAPE exceeds 1.5 times the champion's MAPE on its test week, or when the day has more
@@ -41,6 +46,7 @@ import pandas as pd
 from price_radar.model import dataset, explain
 from price_radar.model.backtest import IntervalSettings, errors, interval_settings
 from price_radar.model.production import Bundle, Versions, load_champion
+from price_radar.storage.model_tables import SCORES_DDL, VALUATIONS_DDL
 
 log = logging.getLogger(__name__)
 
@@ -51,43 +57,6 @@ DEAL_JUMP_FACTOR = 3.0
 DEAL_JUMP_MIN = 10
 DEAL_BASE_DAYS = 14
 
-SCORES_DDL = """
-create schema if not exists ml;
-create schema if not exists ops;
-create table if not exists ml.offer_scores (
-    snapshot_date     date not null,
-    offer_key         text not null,
-    platform          text not null,
-    model_version     text not null,
-    price_tl          numeric not null,
-    expected_price_tl numeric not null,
-    low_80_tl         numeric,
-    high_80_tl        numeric,
-    low_95_tl         numeric,
-    high_95_tl        numeric,
-    deal_score        numeric not null,
-    is_deal           boolean not null,
-    thin_segment      boolean not null,
-    outlier           boolean not null,
-    scored_at         timestamptz not null default now(),
-    primary key (snapshot_date, offer_key)
-);
-alter table ml.offer_scores add column if not exists explanation jsonb;  -- deals only (plan 11.9)
-create table if not exists ops.model_monitoring (
-    snapshot_date   date primary key,
-    model_version   text not null,
-    offers_scored   integer not null,
-    deals           integer not null,
-    thin_deals      integer not null,
-    new_pairs       integer not null,
-    mape_pct        numeric,
-    mdape_pct       numeric,
-    bias_pct        numeric,
-    coverage_80_pct numeric,
-    coverage_95_pct numeric,
-    computed_at     timestamptz not null default now()
-);
-"""
 SCORE_COLUMNS = (
     "snapshot_date",
     "offer_key",
@@ -105,6 +74,25 @@ SCORE_COLUMNS = (
     "outlier",
     "explanation",
 )
+VALUATION_COLUMNS = (
+    "snapshot_date",
+    "device_id",
+    "condition_raw",
+    "model",
+    "storage_gb",
+    "generation",
+    "series",
+    "color",
+    "sim_type",
+    "offers_30d",
+    "model_version",
+    "usd_try",
+    "expected_price_tl",
+    "low_80_tl",
+    "high_80_tl",
+    "explanation",
+)
+DEVICE_COLUMNS = ("model", "storage_gb", "generation", "series", "release_date", "us_launch_price_usd")
 
 
 class ScoreError(RuntimeError):
@@ -118,6 +106,7 @@ class Scored:
     scores: pd.DataFrame  # one row per offer of the day, the columns of ml.offer_scores (and the device for messages)
     fresh: dict[str, float]  # the champion's errors and coverage on the pairs first seen that day
     problems: list[str] = field(default_factory=list)
+    valuations: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=list(VALUATION_COLUMNS)))
 
     @property
     def deals(self) -> pd.DataFrame:
@@ -175,7 +164,46 @@ def score_day(daily: pd.DataFrame, day: pd.Timestamp, bundle: Bundle, rule: Inte
             item["base_tl"] = round(item["base_usd"] * float(usd_try))
             texts.append(json.dumps(item, ensure_ascii=False))
         scores.loc[deals, "explanation"] = texts
-    return Scored(day.date(), bundle.version, scores, fresh_error(daily, day, bundle))
+    graded = valuations(daily, day, bundle)
+    return Scored(day.date(), bundle.version, scores, fresh_error(daily, day, bundle), valuations=graded)
+
+
+def most_common(values: pd.Series) -> Any:
+    """The most frequent value (the first in sort order on a tie), or None."""
+    counts = values.dropna().astype("object").value_counts()
+    return None if counts.empty else sorted(counts[counts == counts.max()].index)[0]
+
+
+def valuations(daily: pd.DataFrame, day: pd.Timestamp, bundle: Bundle) -> pd.DataFrame:
+    """Every device and condition on sale in `daily` (the window up to `day`), priced as a typical offer of its
+    segment: its most common colour and SIM type, the device's age on `day` and the day's rate (plan 13)."""
+    window = daily[~dataset.outliers(daily)]
+    keys = ["device_id", "condition_raw"]
+    grouped = window.groupby(keys)
+    grid = window.sort_values("snapshot_date", kind="stable").groupby(keys).tail(1).set_index(keys)
+    grid = grid.loc[:, list(DEVICE_COLUMNS)]
+    grid["color"] = grouped["color"].agg(most_common)
+    grid["sim_type"] = grouped["sim_type"].agg(most_common)
+    grid["offers_30d"] = grouped["offer_key"].nunique()
+    grid = grid.reset_index().sort_values(keys, kind="stable").reset_index(drop=True)
+    grid["age_years"] = (day - pd.to_datetime(grid["release_date"])).dt.days / 365.25
+    usd_try = float(daily.loc[daily["snapshot_date"] == day, "usd_try"].median())
+    predicted = bundle.predict(grid)
+    result = grid.loc[:, ["device_id", "condition_raw", "model", "storage_gb", "generation", "series"]]
+    result.insert(0, "snapshot_date", day.date())
+    result["color"], result["sim_type"], result["offers_30d"] = grid["color"], grid["sim_type"], grid["offers_30d"]
+    result["model_version"] = bundle.version
+    result["usd_try"] = usd_try
+    result["expected_price_tl"] = (np.exp(predicted["expected"]) * usd_try).round(2)
+    for side, column in (("lower", "low_80_tl"), ("upper", "high_80_tl")):
+        bound = predicted.get(f"{side}_80")
+        result[column] = (np.exp(bound) * usd_try).round(2) if bound is not None else np.nan
+    texts = []
+    for item in explain.explanations(bundle.model, grid):
+        item["base_tl"] = round(item["base_usd"] * usd_try)
+        texts.append(json.dumps(item, ensure_ascii=False))
+    result["explanation"] = texts
+    return result.loc[:, list(VALUATION_COLUMNS)]
 
 
 def fresh_error(daily: pd.DataFrame, day: pd.Timestamp, bundle: Bundle) -> dict[str, float]:
@@ -225,6 +253,12 @@ def write(conn: Any, scored: Scored) -> None:
         conn.execute("delete from ml.offer_scores where snapshot_date = %s", (scored.day,))
         with conn.cursor() as cur, cur.copy(f"copy ml.offer_scores ({', '.join(SCORE_COLUMNS)}) from stdin") as copy:
             for row in rows.itertuples(index=False):
+                copy.write_row([_plain(value) for value in row])
+        conn.execute(VALUATIONS_DDL)
+        conn.execute("delete from ml.valuations where snapshot_date = %s", (scored.day,))
+        columns = ", ".join(VALUATION_COLUMNS)
+        with conn.cursor() as cur, cur.copy(f"copy ml.valuations ({columns}) from stdin") as copy:
+            for row in scored.valuations.loc[:, list(VALUATION_COLUMNS)].itertuples(index=False):
                 copy.write_row([_plain(value) for value in row])
         conn.execute("delete from ops.model_monitoring where snapshot_date = %s", (scored.day,))
         conn.execute(
@@ -278,7 +312,8 @@ def markdown(scored: Scored) -> str:
         "### Scoring",
         "",
         f"{scored.day:%d.%m.%Y}, champion {scored.version}: {len(scored.scores):,} offers scored, {len(deals)} deals"
-        f" ({int(deals['thin_segment'].sum())} in thin segments, shown with a note).",
+        f" ({int(deals['thin_segment'].sum())} in thin segments, shown with a note);"
+        f" {len(scored.valuations):,} devices and conditions valued.",
     ]
     if fresh.get("pairs"):
         lines.append(

@@ -297,3 +297,73 @@ models:
       - name: fx_confirmed
         description: The dollar figures use final TCMB rates.
       - name: computed_at
+
+  # Views over the price model's tables (plan 13): the Streamlit app reads them with the read-only role, which sees
+  # the marts only. They show what the model's jobs wrote as soon as they wrote it.
+
+  - name: deal_radar
+    description: >
+      The deals of the latest scored day (K10): offers below the 95% interval's lower bound and at least the minimum
+      discount below the champion's expected price, with the offer's device, condition, link and collection time. No
+      seller name (K22); a deal in a thin segment carries `thin_segment` (K30). The Deal Radar page reads it.
+    columns:
+      - name: snapshot_date
+        data_tests: [not_null]
+      - name: model
+        data_tests: [not_null]
+      - name: price_tl
+        data_tests: [not_null]
+      - name: expected_price_tl
+        data_tests: [not_null]
+      - name: low_95_tl
+        description: Lower bound of the 95% interval; a deal's price is below it.
+      - name: deal_score
+        description: (expected - price) / expected.
+      - name: thin_segment
+        description: Fewer than 5 offers in the segment in the last 7 days (K30).
+      - name: explanation
+        description: The base price and each feature's effect on the expected price (SHAP, plan 11.9).
+      - name: offer_url
+        description: The offer on the platform; the platform's page names the seller.
+      - name: fetched_at
+        description: When the offer was read; the platform may show another seller once the offer is gone.
+
+  - name: valuations
+    description: >
+      The latest day's valuation grid: every device and condition on sale in the 30 days before, priced as a typical
+      offer of its segment (its most common colour and SIM type, the device's age that day), with the 80% interval and
+      the explanation. The Valuation page reads it.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [device_id, condition_raw]
+    columns:
+      - name: device_id
+        data_tests: [not_null]
+      - name: expected_price_tl
+        data_tests: [not_null]
+      - name: offers_30d
+        description: Distinct offers of the segment in the 30 days the valuation drew on.
+
+  - name: model_versions
+    description: >
+      Every weekly training: the challenger's and the champion's errors and coverage on the same test week of new
+      pairs, the decision and its reason, and which version is the champion. The Model Health page reads it.
+    columns:
+      - name: version
+        data_tests: [unique, not_null]
+      - name: champion
+        description: The version in production (one at a time).
+
+  - name: model_monitoring
+    description: The nightly scoring's figures per day, with the champion's fresh error (plan 12.4). The Model Health page reads it.
+    columns:
+      - name: snapshot_date
+        data_tests: [unique, not_null]
+
+  - name: drift_reports
+    description: The weekly drift report, one row per week and column (PSI, plan 12.4). The Model Health page reads it.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [week_end, column_name]

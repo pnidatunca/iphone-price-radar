@@ -8,9 +8,11 @@
 ``build`` runs ``dbt build``: the seeds, models and tests in dependency order, a model's tests before the models that
 read it. It exits 1 when a model, seed or test fails, so the nightly job fails and, with ``--notify problems``, Telegram
 gets an alert. A test configured to warn (an offer whose device or condition label the reference tables lack) keeps the
-exit code at 0 and is reported. ``docs`` writes the dbt documentation site to dbt/target, also as one self-contained
-file (static_index.html). ``check-docs`` refuses a site that names the production database: the published site is
-built from CI's throwaway PostgreSQL, so its only database and owner names are that server's (``--allow``).
+exit code at 0 and is reported. Before dbt runs, the tables the price model writes are created if they do not exist
+(price_radar.storage.model_tables): the marts read them through views. ``docs`` writes the dbt documentation site to
+dbt/target, also as one self-contained file (static_index.html). ``check-docs`` refuses a site that names the
+production database: the published site is built from CI's throwaway PostgreSQL, so its only database and owner names
+are that server's (``--allow``).
 
 The connection string is split into the variables dbt/profiles.yml reads. Host, user, password and database name go
 into variables with dbt's ``DBT_ENV_SECRET_`` prefix, which dbt scrubs from everything it logs, and the messages this
@@ -36,6 +38,7 @@ from psycopg.conninfo import conninfo_to_dict
 
 from price_radar.config import REPO_ROOT, database_url
 from price_radar.notify import telegram
+from price_radar.storage import model_tables
 
 log = logging.getLogger(__name__)
 
@@ -208,9 +211,20 @@ def run_dbt(args: list[str], variables: Mapping[str, str]) -> Any:
     return dbtRunner().invoke(command)
 
 
+def ensure_model_tables(variables: Mapping[str, str]) -> None:
+    """Create the ml and ops tables the marts' views read, if they do not exist yet."""
+    params = {key: variables[name] for key, name in SECRET_VARIABLES.items() if name in variables}
+    with psycopg.connect(
+        **params, port=variables.get("DBT_PORT", "5432"), sslmode=variables.get("DBT_SSLMODE", "require"),
+        connect_timeout=30, autocommit=True,
+    ) as conn:  # fmt: skip
+        model_tables.ensure(conn)
+
+
 def build(
     variables: Mapping[str, str], *, select: str | None = None, full_refresh: bool = False, extra: Iterable[str] = ()
 ) -> BuildReport:
+    ensure_model_tables(variables)
     args = ["build"]
     if select:
         args += ["--select", select]

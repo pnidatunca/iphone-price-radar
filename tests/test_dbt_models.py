@@ -166,7 +166,7 @@ def table(conn, name, key):
 def db():
     assert urlsplit(TEST_URL).hostname in {"localhost", "127.0.0.1"}, "the dbt tests wipe their database"
     with psycopg.connect(TEST_URL, autocommit=True) as conn:
-        for schema in ("marts", "core", "staging", "raw", "ref", "ops"):
+        for schema in ("marts", "core", "staging", "raw", "ref", "ops", "ml"):
             conn.execute(f"drop schema if exists {schema} cascade")
         conn.execute(snapshots.DDL)
         conn.execute(fx_rates.DDL)
@@ -381,6 +381,78 @@ def test_the_reader_role_sees_the_marts_only(db):
         (READER, READER),
     ).fetchone()
     assert allowed == (True, False)
+
+
+def test_the_views_show_what_the_model_wrote_and_the_reader_can_read_them(db):
+    conn, *_ = db
+    # The build created the model's tables (the transform does, before dbt), so the views exist over empty tables.
+    assert conn.execute("select count(*) from marts.deal_radar").fetchone()[0] == 0
+    (day, deal), (_, other) = conn.execute(
+        "select snapshot_date, offer_key from core.fct_offer_daily"
+        " where snapshot_date = (select max(snapshot_date) from core.fct_offer_daily) order by offer_key limit 2"
+    ).fetchall()
+    scores = [
+        (day - timedelta(days=1), deal, True),  # an older day's deal is not today's
+        (day, deal, True),
+        (day, other, False),
+    ]
+    with conn.cursor() as cur:
+        cur.executemany(
+            "insert into ml.offer_scores (snapshot_date, offer_key, platform, model_version, price_tl,"
+            " expected_price_tl, low_95_tl, deal_score, is_deal, thin_segment, outlier, explanation)"
+            " values (%s, %s, 'getmobil', 'v1', 40000, 50000, 45000, 0.2, %s, false, false, %s)",
+            [(d, key, flag, Jsonb({"base_usd": 1000, "effects": []}) if flag else None) for d, key, flag in scores],
+        )
+    radar = conn.execute(
+        "select snapshot_date, model, deal_score, offer_url, explanation from marts.deal_radar"
+    ).fetchall()
+    assert len(radar) == 1 and radar[0][0] == day and radar[0][1] and radar[0][2] == Decimal("0.2")
+    assert radar[0][3].startswith("https://") and radar[0][4]["base_usd"] == 1000
+
+    conn.execute(
+        "insert into ml.valuations (snapshot_date, device_id, condition_raw, model, storage_gb, generation, series,"
+        " offers_30d, model_version, usd_try, expected_price_tl, explanation) values"
+        " (%(old)s, 'iPhone 13|128', 'Mükemmel', 'iPhone 13', 128, 13, 'standart', 4, 'v1', 49, 30000, '{}'),"
+        " (%(day)s, 'iPhone 13|128', 'Mükemmel', 'iPhone 13', 128, 13, 'standart', 5, 'v1', 49, 29000, '{}')",
+        {"old": day - timedelta(days=1), "day": day},
+    )
+    assert conn.execute("select snapshot_date, offers_30d from marts.valuations").fetchall() == [(day, 5)]
+
+    metrics = {"mape_pct": 6.9, "coverage_95_pct": 94.2, "deals": 16}
+    conn.execute(
+        "insert into ml.model_versions (version, model, trained_at, train_start, train_end, test_start, test_end,"
+        " train_pairs, test_pairs, metrics, champion_metrics, decision, reason, path, file_sha256, size_bytes,"
+        " champion) values ('v1', 'M2-ns', now(), %s, %s, %s, %s, 100, 20, %s, %s, 'promoted', 'first model',"
+        " 'models/m2-ns/v1.json', 'abc', 10, true)",
+        (D1, D2, D3, D4, Jsonb(metrics), Jsonb({"mape_pct": 7.0})),
+    )
+    versions = conn.execute("select version, mape_pct, coverage_95_pct, champion_mape_pct from marts.model_versions")
+    assert versions.fetchall() == [("v1", Decimal("6.9"), Decimal("94.2"), Decimal("7.0"))]
+    columns = [c.name for c in conn.execute("select * from marts.model_versions limit 0").description]
+    assert not {"path", "file_sha256", "mlflow_run_id", "run_id"} & set(columns)
+
+    conn.execute(
+        "insert into ops.model_monitoring (snapshot_date, model_version, offers_scored, deals, thin_deals, new_pairs)"
+        " values (%s, 'v1', 1800, 16, 2, 250)",
+        (day,),
+    )
+    conn.execute(
+        "insert into ops.drift_reports (week_end, column_name, psi, status, method, largest_change, reference_share,"
+        " current_share, week_start, reference_start, current_rows, reference_rows)"
+        " values (%s, 'price_usd', 0.04, 'stable', 'deciles', %s, 0.1, 0.134, %s, %s, 1556, 6389)",
+        (day, "1,532–1,835: 10.0% → 13.4%", day - timedelta(days=6), day - timedelta(days=34)),
+    )
+    assert conn.execute("select deals from marts.model_monitoring").fetchone() == (16,)
+    assert conn.execute("select status from marts.drift_reports").fetchone() == ("stable",)
+    for view in ("deal_radar", "valuations", "model_versions", "model_monitoring", "drift_reports"):
+        readable = conn.execute("select has_table_privilege(%s, %s, 'select')", (READER, f"marts.{view}")).fetchone()
+        assert readable == (True,), view
+    hidden = conn.execute(
+        "select has_table_privilege(%s, 'ml.offer_scores', 'select'), has_table_privilege(%s, 'ml.model_versions',"
+        " 'select')",
+        (READER, READER),
+    ).fetchone()
+    assert hidden == (False, False)
 
 
 def test_a_full_rebuild_gives_the_marts_the_incremental_runs_built(db):

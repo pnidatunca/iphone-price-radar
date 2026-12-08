@@ -174,6 +174,34 @@ def test_a_cut_price_is_a_deal_and_the_message_names_no_seller(daily, trained):
     assert key not in text and "seller" not in text.lower()
 
 
+def test_every_device_and_condition_on_sale_is_valued_as_a_typical_offer(daily, trained):
+    bundle, _ = trained
+    day = daily["snapshot_date"].max()
+    scored = score.score_day(daily, day, bundle, RULE)
+    grid = scored.valuations
+    assert list(grid.columns) == list(score.VALUATION_COLUMNS)
+    on_sale = daily.groupby(["device_id", "condition_raw"]).ngroups
+    assert len(grid) == on_sale == 12  # 4 devices x 3 conditions
+    assert not grid.duplicated(["device_id", "condition_raw"]).any()
+    assert set(grid["snapshot_date"]) == {day.date()} and set(grid["model_version"]) == {bundle.version}
+    assert (grid["low_80_tl"] <= grid["expected_price_tl"]).all()
+    assert (grid["expected_price_tl"] <= grid["high_80_tl"]).all()
+    assert (grid["offers_30d"] == 4).all()  # four sellers in each segment
+    assert set(grid["color"]) == {"Mavi"} and set(grid["sim_type"]) == {"physical"}
+    item = json.loads(grid["explanation"].iloc[0])
+    assert item["base_tl"] > 0 and len(item["effects"]) == 7
+    # The same phone in a better condition is valued higher; Premium+ above Mükemmel above İyi.
+    iphone = grid[grid["device_id"] == "iPhone 13|128"].set_index("condition_raw")["expected_price_tl"]
+    assert iphone["Premium+"] > iphone["Mükemmel"] > iphone["İyi"]
+    assert "12 devices and conditions valued" in score.markdown(scored)
+
+
+def test_the_most_common_value_breaks_a_tie_in_sort_order():
+    assert score.most_common(pd.Series(["Siyah", "Mavi", "Siyah", "Mavi", None])) == "Mavi"
+    assert score.most_common(pd.Series(["esim", "physical", "physical"])) == "physical"
+    assert score.most_common(pd.Series([None, None], dtype="string")) is None
+
+
 def test_the_fresh_error_and_a_jump_in_deals_are_problems(daily, trained):
     bundle, _ = trained
     scored = score.score_day(daily, daily["snapshot_date"].max(), bundle, RULE)
@@ -208,6 +236,9 @@ def test_versions_and_scores_in_the_database(pairs, daily):
         explained = conn.execute("select count(explanation) from ml.offer_scores").fetchone()[0]
         assert explained == int(scored.scores["is_deal"].sum())
         assert conn.execute("select count(*) from ops.model_monitoring").fetchone()[0] == 1
+        assert conn.execute("select count(*) from ml.valuations").fetchone()[0] == len(scored.valuations)
+        valued = conn.execute("select explanation from ml.valuations limit 1").fetchone()[0]
+        assert valued["base_tl"] > 0
         metrics = conn.execute("select metrics from ml.model_versions where champion").fetchone()[0]
         assert score.champion_mape(conn) == pytest.approx(metrics["mape_pct"])
         assert len(score.history(conn)) == 1

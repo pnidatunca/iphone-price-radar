@@ -41,6 +41,7 @@ import pandas as pd
 
 from price_radar.model import dataset
 from price_radar.model.models import CATEGORICAL, NUMERIC
+from price_radar.storage.model_tables import DRIFT_DDL
 
 log = logging.getLogger(__name__)
 
@@ -54,28 +55,6 @@ BINS = 10
 FLOOR = 1e-4  # the share a bin without rows counts as
 MODERATE, DRIFT = 0.1, 0.2  # plan 12.4: above 0.2 is reported
 MIN_ROWS = 100  # pairs in each window for a PSI worth reading
-
-DRIFT_DDL = """
-create schema if not exists ops;
-create table if not exists ops.drift_reports (
-    week_end        date not null,
-    column_name     text not null,
-    psi             double precision not null,
-    status          text not null,
-    method          text not null,
-    largest_change  text not null,
-    reference_share double precision not null,
-    current_share   double precision not null,
-    week_start      date not null,
-    reference_start date not null,
-    current_rows    integer not null,
-    reference_rows  integer not null,
-    model_version   text,
-    run_id          text,
-    computed_at     timestamptz not null default now(),
-    primary key (week_end, column_name)
-);
-"""
 
 
 @dataclass(frozen=True)

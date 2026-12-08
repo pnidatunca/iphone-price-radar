@@ -113,7 +113,10 @@ workflows off after 60 days without activity).
 every in-stock offer of the day: expected price and the 80% and 95% bounds in lira at the day's rate, the deal score
 and the deal flag of K10 (outliers are never deals), a thin-segment note (K30) and, for deals, the explanation
 below. The rows go to `ml.offer_scores`, kept 30 days. Telegram gets the counts and the five largest deals by model,
-storage and condition, never a seller.
+storage and condition, never a seller. The same run values every device and condition on sale in the last 30 days as
+a typical offer of its segment (its most common colour and SIM type, the device's age that day): expected price, 80%
+interval and explanation go to `ml.valuations`, which the app's Valuation page reads, so the app needs neither the
+model nor its storage.
 
 **Monitoring.** The pairs first seen each night are priced before any model trains on them, so the champion's error
 on them (fresh error) is measured, not estimated; it goes to `ops.model_monitoring` with the day's deal counts. An

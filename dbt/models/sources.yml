@@ -17,12 +17,26 @@ sources:
             data_tests: [not_null]
 
   - name: ops
-    description: Run records of the pipeline.
+    description: Run records of the pipeline and of the price model.
     tables:
       - name: pipeline_runs
         description: One row per collection run, failed runs included (`price_radar.storage.snapshots`).
       - name: retention_runs
         description: One row per table, platform and ISO week the retention step cut, with the first day the table keeps (`kept_from`) and the archived week it was checked against (`price_radar.archive.retention`). Created by the first deletion; staging leaves the raw rows before the latest cut out.
+      - name: model_monitoring
+        description: One row per scored day, the nightly scoring's counts and the champion's fresh error (`price_radar.model.score`, plan 12.4).
+      - name: drift_reports
+        description: One row per week and column, the weekly drift report's PSI (`price_radar.model.drift`, plan 12.4).
+
+  - name: ml
+    description: Tables the price model writes (`price_radar.storage.model_tables`). The transform creates them before every build, so the marts' views over them build on a new database too.
+    tables:
+      - name: offer_scores
+        description: One row per offer and scored day, the champion's expected price, intervals and deal flag (`price_radar.model.score`).
+      - name: valuations
+        description: One row per scored day, device and condition, priced as a typical offer of its segment (`price_radar.model.score`).
+      - name: model_versions
+        description: One row per weekly training, with the champion flag (`price_radar.model.production`).
 
   - name: ref
     description: Reference tables maintained outside dbt (the seeds ref.devices and ref.condition_map are dbt's own).

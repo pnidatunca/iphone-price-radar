@@ -47,40 +47,13 @@ import pandas as pd
 from price_radar.model import dataset, explain
 from price_radar.model.backtest import IntervalSettings, errors, interval_settings, make_folds, split_calibration
 from price_radar.model.models import Boosted, ConformalInterval
+from price_radar.storage.model_tables import VERSIONS_DDL
 
 log = logging.getLogger(__name__)
 
 MODEL_NAME = "m2-ns"  # in the MLflow registry and the storage
 COVERAGE_BANDS = {0.80: (75.0, 85.0), 0.95: (92.0, 97.0)}  # plan 11.7: acceptable coverage on new pairs, in %
 PROMOTE_COVERAGE = 0.95  # the interval whose coverage decides a promotion (the deal rule's)
-
-VERSIONS_DDL = """
-create schema if not exists ml;
-create table if not exists ml.model_versions (
-    version          text primary key,
-    model            text not null,
-    trained_at       timestamptz not null,
-    train_start      date not null,
-    train_end        date not null,
-    test_start       date not null,
-    test_end         date not null,
-    train_pairs      integer not null,
-    test_pairs       integer not null,
-    metrics          jsonb not null,
-    champion_metrics jsonb,
-    champion_before  text,
-    decision         text not null,
-    reason           text not null,
-    path             text not null,
-    file_sha256      text not null,
-    size_bytes       bigint not null,
-    mlflow_run_id    text,
-    run_id           text,
-    champion         boolean not null default false,
-    promoted_at      timestamptz
-);
-create unique index if not exists model_versions_one_champion on ml.model_versions (champion) where champion;
-"""
 
 
 class ProductionError(RuntimeError):
