@@ -2,7 +2,7 @@
 
 The price model behind the deal list and the valuations of iPhone Price Radar. The method and every result are in
 [docs/model.md](model.md); this page says what the model is for, how well it works and where it fails. Figures as of
-4.12.2026.
+8.12.2026.
 
 ## Model
 
@@ -11,11 +11,11 @@ The price model behind the deal list and the valuations of iPhone Price Radar. T
 | Name | M2-ns (`m2-ns` in MLflow), the production model of K16 |
 | Type | Gradient-boosted trees (LightGBM 4), 500 rounds, learning rate 0.05, 31 leaves, at least 20 pairs a leaf |
 | Target | The log of the price in dollars at the TCMB rate of the day the price was first seen |
-| Features | Generation, storage, age, US launch price, series, condition, SIM type. The colour is left out from the challengers of 7.12.2026 on; the champion of 3.12 still reads it |
+| Features | Generation, storage, age, US launch price, series, condition, SIM type. The colour is left out since 7.12.2026 (below) |
 | Constraints | Monotonic: not dearer for being older, not cheaper for more storage or a dearer launch price, all else equal |
 | Intervals | 80% (valuations) and 95% (deals): conformalised quantile regression, calibrated on the last 20% of the training days |
 | Versions | Trained every Monday; a new version replaces the champion only under the promotion rule; every version is kept (`ml.model_versions`, MLflow, DagsHub storage with its SHA-256) |
-| Champion | 20261203-092828, trained on 11,641 pairs first seen 12.10-26.11.2026 |
+| Champion | 20261207-081658, trained on 12,576 pairs first seen 12.10-30.11.2026, promoted on 8.12.2026; before it 20261203-092828 (with the colour) |
 
 The seller is not a feature. A model with it (M2) prices better (MAPE 5.3% against 6.9% in the backtest) but would
 call an offer cheap only against its own seller's prices; a deal is an offer cheap against the market (K16).
@@ -54,7 +54,7 @@ Rolling backtest, four test weeks 7.11-4.12.2026, 6,313 new pairs (run 473041141
 |---|---|---|---|---|
 | M0, segment medians (baseline) | 7.8% | 5.8% | 4,843 TL | +3.5% |
 | M2-ns with the colour (the champion of 3.12) | 6.9% | 4.8% | 4,392 TL | +0.7% |
-| **M2-ns without the colour** (challengers from 7.12) | **6.9%** | **4.7%** | 4,428 TL | **+0.2%** |
+| **M2-ns without the colour** (the champion since 8.12) | **6.9%** | **4.7%** | 4,428 TL | **+0.2%** |
 
 The intervals and the deal rule in the backtest up to 3.12 ([docs/model.md](model.md#results)):
 
@@ -67,40 +67,44 @@ The intervals and the deal rule in the backtest up to 3.12 ([docs/model.md](mode
 
 In production:
 
-- **Champion's test week** (27.11-3.12, 1,540 new pairs): MAPE 6.4%, median error 4.5%, bias +0.7%, 95% coverage
-  92.3%.
-- **First night** (4.12, 278 pairs first seen that day): MAPE 7.2%, bias +2.5%, 95% coverage 94%; 16 deals among
-  1,857 offers.
-- **Drift** (28.11-4.12 against the four weeks before): every feature, the price and the prediction stable, largest
-  PSI 0.057 (price).
+- **Champion's test week** (1-7.12, 1,556 new pairs): MAPE 6.9%, median error 5.3%, bias +1.4%, 95% coverage 94.2%,
+  16 deals. The champion before it scored MAPE 7.0% on the same week with 91.8% coverage and 51 deals: it was replaced
+  because its interval had left the 92-97% band (the promotion rule of 8.12.2026, [docs/model.md](model.md)).
+- **The night of 7.12** (240 pairs first seen that day): MAPE 7.4%, bias +2.3%, 95% coverage 93%, 9 deals among 1,841
+  offers; the champion before it gave 7.8%, +3.4%, 90% and 22 deals.
+- **Drift** (1-7.12 against the four weeks before): every feature, the price and the prediction stable, largest PSI
+  0.048 (prediction).
 - **Precision@20** of the deal list: not measured yet. The first hand-labelled week is due in December (plan 11.8).
 
 ## What drives the price
 
-SHAP values (LightGBM's TreeSHAP) of the champion on the 1,441 pairs first seen 28.11-4.12.2026, against its base
-price of $1,131. The mean size of each feature's effect, up or down:
+SHAP values (LightGBM's TreeSHAP) of the champion on its test week's 1,556 pairs (1-7.12.2026), against its base
+price of $1,130. The mean size of each feature's effect, up or down; in brackets, the champion before it, with the
+colour, on 28.11-4.12:
 
 | Feature | Mean effect |
 |---|---|
-| Age | 42.3% |
-| Colour | 10.9% |
-| US launch price | 7.6% |
-| Series | 2.2% |
-| Generation | 2.2% |
-| Condition | 1.9% |
-| Storage | 1.0% |
-| SIM | 0.2% |
+| Age | 47.8% (42.3%) |
+| Series | 10.8% (2.2%) |
+| US launch price | 9.4% (7.6%) |
+| Generation | 2.4% (2.2%) |
+| Condition | 2.0% (1.9%) |
+| Storage | 1.0% (1.0%) |
+| SIM | 0.2% (0.2%) |
+| Colour | left out (10.9%) |
 
-- **Which phone it is decides the price**: generation, series, launch price and age together move it by 40.5% on
+- **Which phone it is decides the price**: generation, series, launch price and age together move it by 48.6% on
   average. The model may use any of the four for the same difference, so how it splits the credit means little.
 - **The colour was a stand-in for the phone.** Apple names the colours anew for most models, so a colour name says
-  which phone it is. Left out, the backtest gave the same error with less bias (above), and the challengers from 7.12
-  do without it.
+  which phone it is ([EDA notebook](../notebooks/eda.ipynb): it removes 62% of the uncertainty about the
+  generation). Left out, the backtest gave the same error with less bias (above), and the series took most of its
+  share (2.2% → 10.8%).
 - **Storage shows little because the launch price carries it**: a phone's US launch price differs by storage, and the
-  model takes the step from there (storage 1.0%, launch price 7.6%).
-- **Condition, against a typical phone:** Premium+ +1.8%, Mükemmel +0.6%, Premium −2.0%, İyi −8.0%. Same order as the
+  model takes the step from there (storage 1.0%, launch price 9.4%).
+- **Condition, against a typical phone:** Premium+ +2.0%, Mükemmel +0.4%, Premium −2.2%, İyi −7.9%. Same order as the
   [pilot report](../reports/2026-11-pilot.md)'s comparison within sellers (Premium+ +3.8%, İyi −6.1% against
   Mükemmel).
+- **SIM:** an eSIM-only phone −5.1% against a typical one.
 
 Each deal keeps its own explanation in `ml.offer_scores` (base price and every feature's effect); the weekly report
 and MLflow get these figures for every challenger.

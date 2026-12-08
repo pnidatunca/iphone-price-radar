@@ -6,9 +6,10 @@ the models built so far and how they are tested, and gives the latest results. T
 up the production model: its use, its measured quality and its limits; the [EDA notebook](../notebooks/eda.ipynb)
 shows the data behind its choices.
 
-Status (4.12.2026): training set, M0, M1, M2 and M2-ns (LightGBM with monotonic constraints), M2-ns's conformal
+Status (8.12.2026): training set, M0, M1, M2 and M2-ns (LightGBM with monotonic constraints), M2-ns's conformal
 intervals and the deal rule, all in the rolling backtest; M2-ns trained weekly, promoted by a champion/challenger rule
-and scoring every offer each night; a weekly drift report and SHAP explanations.
+and scoring and valuing every offer each night; a weekly drift report and SHAP explanations; the app's Deal radar,
+Valuation and Model health pages read it all through mart views.
 
 ## Training set
 
@@ -196,8 +197,8 @@ runs 47073356271 and 47074034335).
   | **without** | **6.9%** | **4.7%** | 4,428 TL | **+0.2%** |
 
   The same error with less bias and one feature fewer, and the explanations no longer credit the colour for the
-  phone. The challengers trained from 7.12.2026 leave it out (`LEFT_OUT` in `models.py`); the champion of 3.12 reads
-  it until one of them replaces it under the promotion rule. `M2-ns-colour` repeats the experiment.
+  phone. The challengers trained from 7.12.2026 leave it out (`LEFT_OUT` in `models.py`); the first of them,
+  20261207-081658, became the champion on 8.12.2026. `M2-ns-colour` repeats the experiment.
 
 M2-ns's intervals on new pairs (median width against the expected price):
 
