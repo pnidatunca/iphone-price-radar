@@ -79,7 +79,8 @@ jobs:
             echo
             echo "Written by the weekly-retrain workflow on $(date -u +%d.%m.%Y). Aggregates only; see docs/model.md."
             echo
-            sed 's/^### /## /' "$RUNNER_TEMP/weekly.md"
+            # each section's heading one level up, after a blank line
+            awk 'sub(/^### /, "## ") && prev != "" { print "" } { print; prev = $0 }' "$RUNNER_TEMP/weekly.md"
           } > reports/model/weekly.md
       - name: Commit the weekly report
         if: always() && steps.train.outcome == 'success'
