@@ -5,7 +5,8 @@ the offers of all sellers on Getmobil, a refurbished-phone marketplace, together
 A price model estimates what each phone should cost, with an uncertainty interval, and flags offers priced clearly
 below the market; the market's figures, the deals and the model's health are published every day.
 
-**Live:** [Streamlit app](https://iphone-price-radar-v1.streamlit.app/) (market, deal radar, valuation, model health)
+**Live:** [Streamlit app](https://iphone-price-radar-v1.streamlit.app/) (market, deal radar, valuation, model health;
+on the free tier it sleeps when nobody visits, and its wake-up button starts it in under a minute)
 · [dbt documentation](https://pnidatunca.github.io/iphone-price-radar/) · [weekly model report](reports/model/weekly.md)
 · [pilot market report](reports/2026-11-pilot.md)
 
