@@ -6,7 +6,7 @@ name: health-check
 
 on:
   schedule:
-    - cron: "17 14 * * *"  # 17:17 Turkey time; the nightly run and its fallback start by about 11:00 UTC
+    - cron: "17 14 * * *"  # 17:17 Turkey time; GitHub has started it 4 to 22 hours late (see SCHEDULED below)
   workflow_dispatch:
     inputs:
       source:
@@ -29,6 +29,9 @@ jobs:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       SOURCE: ${{ inputs.source || 'getmobil' }}
+      # The cron above in Turkey time. GitHub starts this job hours late, often after midnight, and such a run checks
+      # the day it was scheduled for, not the new day whose nightly run has not started. A manual run checks today.
+      SCHEDULED: ${{ github.event_name == 'schedule' && '17:17' || '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.2.0
@@ -37,4 +40,4 @@ jobs:
       - name: Health check
         run: |
           uv run python -m price_radar.monitoring.health --source "$SOURCE" --context "afternoon check" \
-            --annotate --notify problems
+            --annotate --notify problems ${SCHEDULED:+--scheduled "$SCHEDULED"}

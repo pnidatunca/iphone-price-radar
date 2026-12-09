@@ -1,9 +1,12 @@
 """Pipeline health checks (plan 7.5 and 12.5), read from ops.pipeline_runs and ref.fx_rates.
 
     python -m price_radar.monitoring.health --source getmobil [--context after-run] [--annotate] [--notify always]
+        [--scheduled 17:17]
 
 The daily pipeline runs this after each run; the health-check workflow runs it again in the afternoon, because a run
-that never started sends no failure e-mail and leaves nothing to look at. Errors: no complete run today or yesterday,
+that never started sends no failure e-mail and leaves nothing to look at. GitHub starts that afternoon run hours
+late, often after midnight in Turkey, so with ``--scheduled`` it checks the day it was scheduled for (``checked_day``)
+and not the new day, whose nightly run has not started yet. Errors: no complete run today or yesterday,
 offers below half of the 7-day average, listing pages that call the crawler a bot. Warnings: the request budget
 almost spent, many rejected offers, stale TCMB rates. The exit code is 1 when there is an error, so the job turns red
 and GitHub mails its owner; ``--annotate`` writes GitHub notices, ``--notify`` sends a Telegram message.
@@ -15,7 +18,7 @@ import argparse
 import logging
 import sys
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from statistics import mean
 from typing import Literal
 
@@ -67,6 +70,19 @@ class Finding:
     level: Literal["error", "warning"]
     title: str
     message: str
+
+
+def checked_day(now: datetime, scheduled: time | None = None) -> date:
+    """The day a check is about: today in Turkey or, for a scheduled check, the day it was scheduled for.
+
+    ``scheduled`` is the Turkey time the schedule fires. A run that starts before that time of day started on a later
+    day than its schedule: GitHub began the 17:17 check 4 to 22 hours late in November and December 2026, and every
+    start after midnight checked a new day whose nightly run had not begun, a false alarm.
+    """
+    local = now.astimezone(TURKEY)
+    if scheduled is not None and local.time() < scheduled:
+        return local.date() - timedelta(days=1)
+    return local.date()
 
 
 def evaluate(
@@ -169,13 +185,18 @@ def main(argv: list[str] | None = None) -> int:
         default="problems",
         help="send a Telegram message always, only for findings, or never",
     )
+    parser.add_argument(
+        "--scheduled",
+        type=time.fromisoformat,
+        help="Turkey time the schedule fires (HH:MM); a run that GitHub starts on a later day checks the scheduled day",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(levelname)s %(name)s: %(message)s")
     url = database_url()
     if not url:
         print("NEON_DATABASE_URL is not set (environment or .env)", file=sys.stderr)
         return 2
-    today = datetime.now(UTC).astimezone(TURKEY).date()
+    today = checked_day(datetime.now(UTC), args.scheduled)
     with psycopg.connect(url, connect_timeout=30) as conn:
         runs = read_runs(conn, args.source, today)
         fx = latest_fx(conn)

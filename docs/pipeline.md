@@ -136,7 +136,10 @@ describes the role and the deployment on Streamlit Community Cloud. Run it local
 ## Health checks and alerts
 
 Health checks (`python -m price_radar.monitoring.health`) run after every nightly run and again in the afternoon
-(`health-check` workflow), because a run that never started sends no failure e-mail. Errors: no complete run today
+(`health-check` workflow), because a run that never started sends no failure e-mail. GitHub starts the afternoon
+check hours late, often after midnight; such a run checks the day it was scheduled for (`--scheduled 17:17`), not
+the new day, whose nightly run has not started yet (until 9.12.2026 that raised a false alarm almost every night).
+Errors: no complete run today
 or yesterday, offers below half of the 7-day average, listing pages that flag the crawler as a bot. Warnings: the
 request budget nearly spent, more than 5% rejected offers, stale TCMB rates. An error turns the job red; with the
 `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` secrets set, the nightly summary and every finding also go to Telegram

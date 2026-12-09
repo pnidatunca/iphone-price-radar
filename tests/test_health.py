@@ -1,6 +1,8 @@
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
-from price_radar.monitoring.health import RunRecord, annotations, evaluate, message
+import pytest
+
+from price_radar.monitoring.health import RunRecord, annotations, checked_day, evaluate, main, message
 
 TODAY = date(2026, 10, 22)
 
@@ -93,3 +95,54 @@ def test_the_message_and_the_annotations():
         "::notice title=Health::getmobil 22.10: no complete run",
         "::error title=No complete getmobil run today::22.10.2026: no run started",
     ]
+
+
+@pytest.mark.parametrize(
+    ("started", "day"),
+    [
+        # Start times of the 17:17 check (14:17 UTC) that GitHub delayed, November and December 2026.
+        (datetime(2026, 12, 3, 16, 39, tzinfo=UTC), date(2026, 12, 3)),  # 19:39 in Turkey, the same day
+        (datetime(2026, 12, 6, 21, 55, tzinfo=UTC), date(2026, 12, 6)),  # 00:55 on the 7th
+        (datetime(2026, 12, 9, 0, 49, tzinfo=UTC), date(2026, 12, 8)),  # 03:49 on the 9th
+        (datetime(2026, 12, 2, 12, 30, tzinfo=UTC), date(2026, 12, 1)),  # 15:30 on the 2nd, 22 hours late
+        (datetime(2026, 12, 9, 14, 17, tzinfo=UTC), date(2026, 12, 9)),  # on time
+    ],
+)
+def test_a_scheduled_check_is_about_the_day_it_was_scheduled_for(started, day):
+    assert checked_day(started, time(17, 17)) == day
+
+
+def test_without_a_schedule_the_check_is_about_today_in_turkey():
+    assert checked_day(datetime(2026, 12, 9, 0, 49, tzinfo=UTC)) == date(2026, 12, 9)
+    assert checked_day(datetime(2026, 12, 8, 20, 59, tzinfo=UTC)) == date(2026, 12, 8)
+
+
+def test_a_late_afternoon_check_no_longer_raises_a_false_alarm(monkeypatch):
+    from contextlib import nullcontext
+
+    from price_radar.monitoring import health
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 6, 21, 55, tzinfo=UTC)  # the 6.12 check, started at 00:55 on the 7th
+
+    runs = [run(date(2026, 12, 6) - timedelta(days=n)) for n in range(8, -1, -1)]  # complete up to 6.12, none on 7.12
+    checked, sent = [], []
+    monkeypatch.setattr(health, "datetime", Clock)
+    monkeypatch.setattr(health, "database_url", lambda: "postgresql://unused")
+    monkeypatch.setattr(health.psycopg, "connect", lambda *args, **kwargs: nullcontext(None))
+    monkeypatch.setattr(health, "read_runs", lambda conn, source, today: checked.append(today) or runs)
+    monkeypatch.setattr(health, "latest_fx", lambda conn: date(2026, 12, 5))
+    monkeypatch.setattr(health.telegram, "send", lambda text: sent.append(text) or True)
+
+    assert main(["--source", "getmobil", "--notify", "problems", "--scheduled", "17:17"]) == 0
+    assert checked == [date(2026, 12, 6)] and sent == []
+    # The same run without --scheduled checks 7.12, whose nightly run has not started: the old false alarm.
+    assert main(["--source", "getmobil", "--notify", "problems"]) == 1
+    assert checked[-1] == date(2026, 12, 7) and sent[-1].startswith("[ALERT]")
+
+
+def test_a_scheduled_time_must_be_a_time_of_day():
+    with pytest.raises(SystemExit):
+        main(["--source", "getmobil", "--scheduled", "late"])
