@@ -1,11 +1,11 @@
 """Getmobil adapter: variant discovery from the model listings, offers from the variant pages.
 
-Discovery. The Apple brand page lists the model categories in its RSC data (``data.aggregations.models``). Each
-in-scope model is paged through with ``?pageNumber=N`` up to ``data.lastPage``; every record of a model listing is one
-in-stock variant (model x storage x colour x condition, x SIM type on some models) with its own page. The listing comes
-from a search index that lags the product pages and its order drifts while it is read, so it is used only to find
-variant ids: records are deduplicated by id, and a model whose distinct ids do not add up to ``data.total`` is read
-once more.
+Discovery. The Apple brand page lists the model categories in its RSC data (``data.aggregations.models``; from
+8.12.2026 the ``models`` filter of the filter panel, see ``parse_listing_page``). Each in-scope model is paged through
+with ``?pageNumber=N`` up to the last page; every record of a model listing is one in-stock variant (model x storage x
+colour x condition, x SIM type on some models) with its own page. The listing comes from a search index that lags the
+product pages and its order drifts while it is read, so it is used only to find variant ids: records are deduplicated
+by id, and a model whose distinct ids do not add up to the listing's total is read once more.
 
 Offers. A variant page names the selected (buybox) seller in ``priceInfo``/``stockInfo``/``cartInfo`` and every other
 seller in ``alternativeSellersData.sellers``. JSON-LD is not used: its offers hold at most the ten cheapest
@@ -170,23 +170,39 @@ def variant_id_of(url: str) -> int | None:
 
 
 def parse_listing_page(html: str) -> ListingPage:
-    """Parse the brand page or a model listing page (the brand page lists model groups, not variants)."""
+    """Parse the brand page or a model listing page (the brand page lists model groups, not variants).
+
+    Two layouts are read. Up to 7.12.2026 one ``data`` object held the records (``products``), ``total``, ``lastPage``
+    and the model categories (``aggregations.models``). From 8.12.2026 the listing takes ``initialProducts`` and
+    ``initialLastPage``, and the filter panel carries ``total`` and the model categories (the ``models`` filter).
+    """
     flight = _flight(html)
     holder = next(
         (d for d in flight.find_dicts("data") if isinstance(d["data"], dict) and "products" in d["data"]),
         None,
     )
-    if holder is None:
-        raise ParseError("no listing data (data.products) in the page")
-    data = holder["data"]
-    total, last_page = as_int(data.get("total")), as_int(data.get("lastPage"))
+    if holder is not None:
+        data = holder["data"]
+        records, grouped = data.get("products"), data.get("groupedData")
+        total, last_page = as_int(data.get("total")), as_int(data.get("lastPage"))
+        model_entries = (data.get("aggregations") or {}).get("models")
+    else:
+        holder = next((d for d in flight.find_dicts("initialProducts") if isinstance(d["initialProducts"], list)), None)
+        panel = next((d for d in flight.find_dicts("filters") if isinstance(d["filters"], list) and "total" in d), None)
+        if holder is None or panel is None:
+            raise ParseError("no listing data (data.products, or initialProducts and a filter panel) in the page")
+        records, grouped = holder["initialProducts"], holder.get("groupedData")
+        total, last_page = as_int(panel.get("total")), as_int(holder.get("initialLastPage"))
+        model_entries = next(
+            (f.get("options") for f in panel["filters"] if isinstance(f, dict) and f.get("key") == "models"), None
+        )
     if total is None or last_page is None or total < 0 or last_page < 0:
-        raise ParseError("listing data without a valid total and lastPage")
+        raise ParseError("listing data without a valid total and last page")
     variants: list[ListingVariant] = []
     refused: list[tuple[str, str]] = []
     skipped: list[str] = []
-    models = tuple(_model_links((data.get("aggregations") or {}).get("models") or [], skipped))
-    for record in [] if data.get("groupedData") else data.get("products") or []:
+    models = tuple(_model_links(model_entries or [], skipped))
+    for record in [] if grouped else records or []:
         record_id = as_int(record.get("id")) if isinstance(record, dict) else None
         path = record.get("url") if isinstance(record, dict) else None
         if record_id is None or not isinstance(path, str):
@@ -419,7 +435,7 @@ def _scope_models(ctx: CrawlContext, models: tuple[ModelLink, ...]) -> list[Mode
 
 
 def _discover_model(ctx: CrawlContext, link: ModelLink) -> dict[int, ListingVariant]:
-    """Variant ids of one model. A listing that does not add up to ``data.total`` is read once more and the two
+    """Variant ids of one model. A listing that does not add up to its total is read once more and the two
     readings are merged (each variant page is fetched anyway, so an extra id costs nothing in correctness)."""
     pages = _read_model_listing(ctx, link)
     found = _merge(pages)
@@ -450,7 +466,7 @@ def _discover_model(ctx: CrawlContext, link: ModelLink) -> dict[int, ListingVari
         ctx.stats.warn(f"{link.slug}: listing unavailable")
     elif record["missing"]:
         ctx.stats.warn(
-            f"{link.slug}: data.total is {total} but {len(found)} distinct variants were listed after a re-fetch;"
+            f"{link.slug}: the listing total is {total} but {len(found)} distinct variants were listed after a re-read;"
             f" {record['missing']} missing"
         )
     return found
@@ -585,15 +601,21 @@ def _form(url: str) -> str | None:
 
 def _model_links(entries: list[Any], skipped: list[str]) -> Iterator[ModelLink]:
     """Model categories whose path is the one this adapter requests. Any other entry is reported in ``skipped``: on
-    15.10.2026 Getmobil moved its catalogue and every model was dropped without a word."""
+    15.10.2026 Getmobil moved its catalogue and every model was dropped without a word.
+
+    The entries of 8.12.2026 have no slug and a path that starts with ``/satin-al``; the slug is the path's last part.
+    """
     for entry in entries:
         if not isinstance(entry, dict):
             continue
         slug, label, path = entry.get("slug"), clean_text(entry.get("value")), entry.get("path")
+        if slug is None and isinstance(path, str):
+            slug = path.rstrip("/").rsplit("/", 1)[-1]
         if not isinstance(slug, str) or not re.fullmatch(urls.SLUG, slug):
             skipped.append(f"model category with an unusable slug {slug!r}")
             continue
-        if not isinstance(path, str) or path.rstrip("/") != f"{CATALOG.removeprefix('/satin-al')}/{slug}":
+        expected = f"{CATALOG.removeprefix('/satin-al')}/{slug}"
+        if not isinstance(path, str) or path.rstrip("/").removeprefix("/satin-al") != expected:
             skipped.append(f"model category {slug} has an unexpected path {path!r}")
             continue
         yield ModelLink(slug, canonical_model(slug) or canonical_model(label), label or slug)

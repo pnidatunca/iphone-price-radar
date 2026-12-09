@@ -120,6 +120,21 @@ def test_listing_records_with_urls_outside_the_allowlist_are_refused():
     assert [path for path, _ in listing.refused] == ["cep-telefonu/aksesuar/kilif/ornek-kilif-900199/?merchantId=7011"]
 
 
+LISTINGS = ("brand", "listing_iphone-13_p1", "listing_iphone-13_p2", "listing_iphone-14-pro_p1")
+
+
+@pytest.mark.parametrize("name", LISTINGS)
+def test_the_listing_layout_of_december_2026_reads_like_the_old_one(name):
+    # On 8.12.2026 the records moved to initialProducts and the total and the model categories to the filter panel.
+    new = getmobil.parse_listing_page(page(f"getmobil/{name}_2026-12.html"))
+    assert new == getmobil.parse_listing_page(page(f"getmobil/{name}.html"))
+
+
+def test_a_page_with_neither_listing_layout_is_a_parse_error():
+    with pytest.raises(getmobil.ParseError, match="no listing data"):
+        getmobil.parse_listing_page(page("getmobil/variant_alternatives.html"))
+
+
 def site(**overrides) -> FakeSite:
     routes = {
         f"{CATALOG}/": page("getmobil/brand.html"),
@@ -161,6 +176,19 @@ def test_crawl_discovers_in_scope_variants_and_collects_their_offers():
     assert stats.counters["variants_removed"] == 1
     assert stats.refusal_count == 1  # the accessory record of the iPhone 14 Pro listing
     assert all(o.snapshot_date.isoformat() == "2026-10-12" for o in offers)
+
+
+def test_the_crawl_reads_the_listing_layout_of_december_2026():
+    routes = {
+        f"{CATALOG}/": page("getmobil/brand_2026-12.html"),
+        f"{CATALOG}/iphone-13/?pageNumber=1": page("getmobil/listing_iphone-13_p1_2026-12.html"),
+        f"{CATALOG}/iphone-13/?pageNumber=2": page("getmobil/listing_iphone-13_p2_2026-12.html"),
+        f"{CATALOG}/iphone-14-pro/?pageNumber=1": page("getmobil/listing_iphone-14-pro_p1_2026-12.html"),
+    }
+    offers = list(getmobil.crawl(site(**routes).context()))
+    assert [o.offer_key for o in offers] == [f"getmobil:900101:{v}" for v in range(7001, 7007)] + [
+        "getmobil:900103:7010"
+    ]
 
 
 def test_duplicate_listing_records_are_fetched_once():
