@@ -1,14 +1,26 @@
 # iPhone Price Radar
 
 Daily price intelligence for refurbished iPhones sold in Turkey (iPhone X and newer). Every night the system collects
-the offers of all sellers on Getmobil, a refurbished-device marketplace, together with the official TCMB exchange rate.
-On this data it will estimate the fair price of each device with an uncertainty interval and flag offers priced
-clearly below the market.
+the offers of all sellers on Getmobil, a refurbished-phone marketplace, together with the official TCMB exchange rate.
+A price model estimates what each phone should cost, with an uncertainty interval, and flags offers priced clearly
+below the market; the market's figures, the deals and the model's health are published every day.
 
-**Status:** Phase 1 (data pipeline) completed on 3.11.2026: nightly collection into PostgreSQL, health checks with
-Telegram alerts, a weekly Parquet archive and the device reference table. Phase 2 (analytics) is under way: dbt models
-with their [documentation](https://pnidatunca.github.io/iphone-price-radar/), the analyses behind the market reports,
-and the first report.
+**Live:** [Streamlit app](https://iphone-price-radar-v1.streamlit.app/) (market, deal radar, valuation, model health)
+· [dbt documentation](https://pnidatunca.github.io/iphone-price-radar/) · [weekly model report](reports/model/weekly.md)
+· [pilot market report](reports/2026-11-pilot.md)
+
+**Status (9.12.2026):** in production end to end. Nightly collection since 12.10.2026, dbt marts with tests, a price
+model retrained every week and scoring every offer every night, monitoring with Telegram alerts, and the Streamlit app.
+It runs at no cost: GitHub Actions, Neon's free PostgreSQL, DagsHub and Streamlit Community Cloud.
+
+## At a glance
+
+| | |
+|---|---|
+| Data | One row per offer and day: about 1,800 offers a day in December 2026; 352 sellers and 104 models and storage sizes seen from 12.10 to 4.12.2026 ([data card](docs/data_card.md)) |
+| Model | LightGBM with monotonic constraints and conformal intervals (M2-ns). On new prices it misses by 6.9% on average against 7.8% for segment medians; its 95% interval covered 92-96% of them every test week ([model card](docs/model_card.md)) |
+| Deals | An offer below the 95% interval and at least 8% below the expected price, with the model's reasons (SHAP) |
+| Operations | 15 GitHub Actions workflows; over 600 tests; dbt tests on every build; a weekly Parquet archive and a tested restore |
 
 ## First findings
 
@@ -26,22 +38,59 @@ From the [pilot market report](reports/2026-11-pilot.md), 12 October – 4 Novem
   <img src="reports/figures/2026-11/depreciation-light.svg" alt="On a log scale, the price over the US launch price falls from 2.3 for one-year-old models to 0.4 for eight-year-old ones, close to a straight line of 22.1% a year.">
 </picture>
 
-## What it will do
+The [EDA notebook](notebooks/eda.ipynb) takes the data apart further: the device (model and storage) explains 96% of
+the variance of the log price, and the seller more than half of what the device, condition and week leave.
 
-| Layer | Output |
-|---|---|
-| Data pipeline | Nightly collection → validation → PostgreSQL, fully automated with GitHub Actions |
-| Analytics | dbt models, a Power BI dashboard, a public market page, a refurbished-iPhone price index, monthly market reports |
-| Modelling | A hedonic price model (LightGBM with monotonic constraints) with conformal prediction intervals; deal detection |
-| MLOps | Weekly retraining with a champion/challenger gate, MLflow tracking, drift monitoring, a Streamlit app |
+## Architecture
+
+```mermaid
+flowchart LR
+    GM["Getmobil<br/>public pages"] --> CR["Crawler<br/>robots.txt, one request at a time"]
+    TCMB["TCMB<br/>exchange rates"] --> FX["fx-rates"]
+    subgraph neon["Neon PostgreSQL"]
+        RAW[("raw, ref, ops")]
+        CORE[("core")]
+        MARTS[("marts")]
+        ML[("ml")]
+    end
+    CR --> RAW
+    FX --> RAW
+    RAW -->|"dbt build + tests"| CORE
+    CORE --> MARTS
+    CORE -->|"weekly retrain"| TRAIN["Champion / challenger"]
+    TRAIN -->|"model files"| DH[("DagsHub storage<br/>private")]
+    TRAIN -->|"runs, metrics, SHAP"| MLF["MLflow on DagsHub"]
+    TRAIN --> ML
+    CORE -->|"nightly scoring"| ML
+    ML -->|"views"| MARTS
+    RAW -->|"weekly archive"| DH
+    MARTS --> APP["Streamlit app"]
+    MARTS --> PBI["Power BI"]
+    MARTS --> REP["Reports, analyses"]
+    RAW -.->|"health checks"| TG["Telegram alerts"]
+    ML -.->|"error, deals, drift"| TG
+```
+
+The crawl, the rate download, the dbt build, the training, the scoring, the archive and the checks run as scheduled
+GitHub Actions jobs ([docs/pipeline.md](docs/pipeline.md) describes each one and the schedule). The app and Power BI
+read the marts only, through a read-only role. No published output names a seller: the app shows offers with a link to
+the platform, the reports and the dashboard show aggregates or anonymous labels.
+
+| Layer | What runs | Read more |
+|---|---|---|
+| Collection | A polite crawler for Getmobil's variant pages (every seller of every in-stock variant), validation, a nightly load into PostgreSQL, a weekly Parquet archive, health checks | [pipeline](docs/pipeline.md), [feasibility](docs/feasibility.md), [data card](docs/data_card.md) |
+| Analytics | dbt staging, core and marts; a refurbished-iPhone price index; SQL analyses; market reports; a Power BI model | [dbt docs](https://pnidatunca.github.io/iphone-price-radar/), [analyses](docs/analyses.md), [Power BI](docs/power_bi.md) |
+| Model | Offer-price pairs, a rolling backtest, LightGBM with monotonic constraints, conformalised quantile intervals, the deal rule, SHAP explanations | [model](docs/model.md), [model card](docs/model_card.md), [EDA](notebooks/eda.ipynb) |
+| MLOps | Weekly champion/challenger training with a fixed promotion rule, MLflow, nightly scoring and error tracking, PSI drift, rollback by a flag | [model in production](docs/model.md#in-production-plan-121-124), [weekly report](reports/model/weekly.md) |
+| App | Streamlit: Market, Deal radar, Valuation, Model health | [streamlit](docs/streamlit.md) |
 
 ## Data sources
 
 | Source | Role |
 |---|---|
 | Getmobil | Refurbished-device marketplace (multiple sellers) |
-| Trendyol | Not collected: dropped on 19.10.2026 because it blocks requests from GitHub Actions. The adapter (refurbished and new iPhones) stays in the code, disabled |
 | TCMB | Official daily USD/TRY rates, used to normalise prices |
+| Trendyol | Not collected: dropped on 19.10.2026 because it blocks requests from GitHub Actions. The adapter (refurbished and new iPhones) stays in the code, disabled |
 
 ## Data collection policy
 
@@ -81,15 +130,20 @@ To exclude your site, add a `User-agent: IphonePriceRadar` group with `Disallow:
 on every run. For anything else, please [open an issue](https://github.com/pnidatunca/iphone-price-radar/issues).
 Exclusion requests are honoured from the next run on.
 
-## Roadmap
+## Repository
 
-| Phase | Focus |
+| Path | Contents |
 |---|---|
-| 0 | Feasibility: source structure, request budget, storage estimate, start of raw data collection |
-| 1 | Data pipeline: adapters, validation, PostgreSQL, nightly GitHub Actions run, alerts |
-| 2 | Analytics: dbt models, Power BI dashboard, public market page, first market report |
-| 3 | Modelling: price model, prediction intervals, deal detection, experiment tracking |
-| 4 | MLOps and app: weekly retraining, drift monitoring, full Streamlit app |
+| `src/price_radar/ingest` | Polite HTTP client, robots.txt, URL allowlists, the RSC (React flight) decoder, the source adapters |
+| `src/price_radar/fx`, `storage`, `archive` | TCMB rates, loading into PostgreSQL, the Parquet archive, retention and restore |
+| `src/price_radar/transform`, `dbt/` | The dbt runner; staging, core and mart models, tests, analyses and the device seed |
+| `src/price_radar/model` | Dataset, backtest, models, conformal intervals, production training and scoring, SHAP, drift |
+| `src/price_radar/analysis`, `notebooks/` | Analysis runner, report charts, EDA tables and the notebook |
+| `src/price_radar/monitoring`, `notify` | Health checks and Telegram |
+| `app/` | The Streamlit app |
+| `reports/` | Market reports, the weekly model report, figures |
+| `docs/` | Method and operations |
+| `tests/` | The pytest suite, with page fixtures and synthetic offers |
 
 ## Development
 
@@ -101,117 +155,18 @@ uv run pytest         # run the tests
 uv run ruff check .   # lint
 ```
 
-The dbt tests (`tests/test_dbt_models.py`) need a local PostgreSQL they may wipe:
-`RADAR_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/postgres uv run pytest tests/test_dbt_models.py`.
+The dbt, retention and model-table tests need a local PostgreSQL they may wipe:
+`RADAR_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/postgres uv run pytest`.
 
 Configuration lives in `config/settings.yaml`. Secrets (database URL, tokens) are read from environment variables;
-copy `.env.example` to `.env` for local runs.
+copy `.env.example` to `.env` for local runs. [docs/pipeline.md](docs/pipeline.md) lists the commands of each step.
 
-One collection run of one source writes `offers.jsonl` and `run_summary.json` (`data/` is not committed):
+## Limitations
 
-```bash
-uv run python -m price_radar.ingest.run --source getmobil --out data/runs/getmobil --max-requests 40
-```
-
-The manual `access-test` workflow runs the same command on GitHub Actions with `--summary-only`; it keeps no data
-and writes only counts and timings to the job summary.
-
-The `daily-pipeline` workflow runs every morning at 04:47 Turkey time, with a fallback at 08:47 that does nothing if
-that day's run is already loaded (GitHub sometimes drops scheduled runs). Each source (Getmobil) gets one full run,
-loaded into Neon with `python -m price_radar.storage.snapshots load`: one row per offer and day in
-`raw.offer_snapshots` (the payload only when the offer changed), rejected offers in `raw.rejected_offers` and one
-health row per run in `ops.pipeline_runs`. Nothing is uploaded as an artifact.
-
-The `fx-rates` workflow runs every morning and stores the TCMB bulletins that are not stored yet in `ref.fx_rates`
-(`python -m price_radar.fx.tcmb`, then `python -m price_radar.storage.fx_rates load`). Prices of day D are converted
-with the USD forex selling rate announced on the last business day before D.
-
-The `weekly-archive` workflow runs on Mondays and copies every complete ISO week (Monday to Sunday, Turkey time) of
-`raw.offer_snapshots`, `raw.rejected_offers` and `ops.pipeline_runs` to Parquet files in the private DagsHub
-repository's storage, one file per table, platform and week (`raw/offer_snapshots/platform=getmobil/2026-W44.parquet`),
-with the rows exactly as the table holds them (`python -m price_radar.archive.parquet_export`). Nothing is uploaded
-unless the DagsHub API reports the repository as private. Each file is read back and recorded in `ops.archive_runs`
-(rows, first and last day, SHA-256 of the rows and of the file); the retention step (plan 8.3) deletes detail rows
-only from weeks recorded there. Weeks not archived yet are caught up, the last two weeks are compared again and rewritten if
-rows were added later, and a manual run can pick one week (`--week 2026-W44`).
-
-After loading, the nightly job builds the dbt project in `dbt/` (`python -m price_radar.transform.runner build`, which
-takes the connection from `NEON_DATABASE_URL` and never prints it):
-
-| Layer | Schema | Models |
-|---|---|---|
-| Staging (views) | `staging` | `stg_offer_snapshots` rebuilds every day's full offer: the payload of the offer's latest change, and list prices of rows stored before the column existed; `stg_fx_rates`, `stg_devices` |
-| Core | `core` | `dim_device`, `dim_condition` (seed `ref.condition_map`), `dim_seller` (numeric ids only), `fct_offer_daily`: one row per offer and day with its segment and its price in lira and in dollars (the TCMB rate announced before the day) |
-| Marts (permanent) | `marts` | `daily_segment_prices` (day × segment: offers and price distribution), `daily_market`, `daily_condition_premiums` (what a seller asks for a condition against its own Mükemmel offer of the same device), `daily_seller_positions` (where each seller prices against the segment's median seller), `offer_lifecycle` (one row per offer over its life), `price_index_basket` and `price_index` (refurbished iPhone price index, TL and USD, its basket renewed monthly) |
-
-A segment is model + storage + condition. The marts are incremental with `full_refresh: false`: their raw detail is
-deleted after 90 days, so each run computes the last 3 days again (a later run may add offers to them) and keeps the
-rest; [docs/reprocessing.md](docs/reprocessing.md) describes a deliberate rebuild. A failed model or test fails the
-nightly run and goes to Telegram; an offer whose model or condition label the reference tables lack is a warning. The
-`transform` workflow runs the build alone. CI builds the project twice on a throwaway PostgreSQL with synthetic
-offers and requires a full rebuild to give the same marts.
-
-After a clean build the retention step deletes the detail past its retention (raw offers and the fact table 90 days,
-rejected offers 30, run records 180) in whole weeks, and only weeks whose rows match their archived file
-(`python -m price_radar.archive.retention`). Until the owner switches it on (`retention.delete` in
-`config/settings.yaml`) it only reports what it would delete. `python -m price_radar.archive.restore` loads the archive
-back into a scratch PostgreSQL to rebuild a mart; the manual `archive-check` workflow runs that restore on a throwaway
-server, builds the models there and compares the rebuilt marts with production's.
-
-The dbt documentation (every model and column, the tests and the lineage graph) is published from that throwaway
-server to GitHub Pages: <https://pnidatunca.github.io/iphone-price-radar/>. It holds no data rows, and before each
-upload CI checks the generated files for anything that names the production database
-(`python -m price_radar.transform.runner check-docs`). Power BI imports the same marts through a read-only role;
-[docs/power_bi.md](docs/power_bi.md) describes the model and drafts the DAX measures.
-
-The analyses (plan 10.1: depreciation by age, condition differences, the spread between sellers, supply) and the
-headline figures of the market reports are SQL files in `dbt/analyses/` over the marts. The manual `analysis`
-workflow runs them read-only on Neon (`python -m price_radar.analysis.run`) and puts their tables in the job summary
-and a 14-day artifact: aggregates only, sellers ranked rather than named. The report charts are drawn from those
-tables (`python -m price_radar.analysis.charts`, in the same artifact). [docs/analyses.md](docs/analyses.md)
-describes each method and what to read with care.
-
-The price model (Phase 3, plan 11) learns from the same offers. `python -m price_radar.model.dataset extract` reads
-the daily offers read-only into a local Parquet file, which is never committed. `python -m price_radar.model.backtest`
-turns them into offer-price pairs, trains the baseline (M0, the segment median), a log-linear hedonic model (M1) and
-gradient boosted trees with monotonic constraints (M2-ns, the production model, without the seller; M2 with it), and
-tests them week by week on pairs first seen in the test week. M2-ns gets conformal intervals for 80% and 95% of new
-pairs, and the deal rule flags a price below the 95% interval and at least 8% below the expected price. On
-12.10-3.12.2026 M2-ns's error on new pairs was 6.9% against the baseline's 7.7%, and the rule listed 1 to 12 deals a
-day. The manual `backtest` workflow runs it on GitHub Actions and keeps aggregates only. In production the
-`weekly-retrain` workflow trains a challenger every Monday, compares it with the champion on the last week's new pairs
-and promotes it under a fixed rule (model files in the private DagsHub storage, runs and versions in MLflow, rows in
-`ml.model_versions`); each night the champion scores every offer into `ml.offer_scores`, flags the deals, explains
-each deal's expected price with SHAP ("Pro Max series +22%, 256 GB +8%") and measures its error on the prices first
-seen that day, and every week a drift report compares the week's offers, prices and predictions with the four weeks
-before (PSI). [docs/model.md](docs/model.md) describes the method and the results; the
-[model card](docs/model_card.md) says what the model is for, how well it works and where it fails. The
-[EDA notebook](notebooks/eda.ipynb) shows the data behind the model's choices: why a pair is a training row, the log
-dollar price as the target, depreciation, what storage, condition and SIM are worth, how the features overlap, and the
-seller's share of the price. The manual `eda` workflow runs it on a runner's extract, checks that its outputs are
-aggregates only and commits it.
-
-The Streamlit app in `app/` is the public live view of the marts (plan 13). The Market page shows the day's figures,
-the price index, depreciation by model age and the price of each condition. Deal radar lists the latest day's deals
-with filters, a link to each offer and why the model expects more; Valuation gives the expected price and 80% range
-of a chosen model, storage and condition with its explanation; Model health shows the model in production, its
-error on new prices night by night, the weekly trainings and the drift report. It reads the marts only, through a
-read-only database role (the model's tables reach it through views), and caches them for two hours;
-[docs/streamlit.md](docs/streamlit.md) describes the role and the deployment on Streamlit Community Cloud. Run it
-locally with
-`uv run --group app streamlit run app/streamlit_app.py` and `RADAR_READER_URL` set.
-
-`dbt/seeds/devices.csv` is the device reference: one row per model and storage size from the iPhone X on, with
-generation, series, US release date, the US launch price Apple announced and Apple Türkiye's launch price (TL), each
-with its source. Model names are spelled as the normaliser writes them. dbt loads it into `ref.devices` as a seed, in
-every build; `tests/test_devices.py` validates each row first. The `ref-devices` workflow loads it as soon as the file
-changes and every Monday checks that each model and storage size in `raw.offer_snapshots` has a row
-(`python -m price_radar.storage.devices check`): an unknown model fails the job and goes to Telegram, an unknown size
-is a warning.
-
-Health checks (`python -m price_radar.monitoring.health`) run after every nightly run and again in the afternoon
-(`health-check` workflow), because a run that never started sends no failure e-mail. Errors: no complete run today
-or yesterday, offers below half of the 7-day average, listing pages that flag the crawler as a bot. Warnings: the
-request budget nearly spent, more than 5% rejected offers, stale TCMB rates. An error turns the job red; with the
-`TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` secrets set, the nightly summary and every finding also go to Telegram
-(`python -m price_radar.notify.telegram chat-id` finds the chat id after you message the bot).
+- **One platform.** The other Turkish sources checked, in Phase 0 ([docs/feasibility.md](docs/feasibility.md)) and in a
+  wider scan on 19.10.2026, block automated requests, forbid them in their terms or had no refurbished iPhone in stock;
+  prices elsewhere may differ.
+- **The data depend on Getmobil's pages.** A site change stops collection until the adapter is fixed; it happened on
+  15.10.2026 and on 8.12.2026, which is a missing day.
+- **Deals are leads, not verdicts.** The listing may show what the features do not (a battery, a scratch); the share of
+  real deals among the top 20 is not measured yet. The [model card](docs/model_card.md) lists the model's limits.

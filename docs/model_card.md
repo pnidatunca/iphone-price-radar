@@ -31,6 +31,8 @@ call an offer cheap only against its own seller's prices; a deal is an offer che
 
 ## Data
 
+The [data card](data_card.md) describes the data in full: collection, fields, gaps and caveats.
+
 - Getmobil's public offers, read once a day since 12.10.2026: one row per offer and day in stock
   (`core.fct_offer_daily`).
 - **Offer-price pairs:** one offer at one price is one training row, however long it stays on sale, so an offer on
