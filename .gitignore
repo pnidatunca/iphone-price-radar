@@ -25,3 +25,6 @@ dbt/logs/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Power BI: an imported report holds offer-level data (seller keys); publish only exports (docs/power_bi.md)
+*.pbix

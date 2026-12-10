@@ -1,14 +1,17 @@
-# Power BI model and DAX drafts
+# Power BI model and measures
 
-Power BI Desktop is the project's BI tool (K14). It imports the marts; this page describes the model and drafts of the
-measures for the four dashboard pages of plan 10.4. They are drafts: check each against a known figure (the Streamlit
-Market page shows the same day's offers, medians and index) before you rely on it.
+Power BI Desktop is the project's BI tool (K14). It imports the marts; this page describes the model and the measures
+behind the report's four pages (plan 10.4), whose latest export is [reports/power_bi.md](../reports/power_bi.md).
+After changing a measure, check it against a known figure: the Streamlit Market page shows the same day's offers,
+medians and index.
 
 ## Connection and tables
 
 Get data → PostgreSQL database. Server: the host of the connection string, database `neondb`, mode **Import**, user
 `radar_reader` (the read-only role of [streamlit.md](streamlit.md), which sees the `marts` schema only). Refresh by
-hand, weekly and before the monthly report, so Neon's compute stays asleep the rest of the time.
+hand (Home → Refresh), weekly and before the monthly report, so Neon's compute stays asleep the rest of the time. The
+refresh needs a network that reaches Neon's port 5432; some office networks block it, and then the report keeps its
+old data.
 
 | Table | Grain | Use |
 |---|---|---|
@@ -21,7 +24,10 @@ hand, weekly and before the monthly report, so Neon's compute stays asleep the r
 | `marts.offer_lifecycle` | offer (variant × seller) | repricing (A7), time on sale (A8) |
 
 `offer_lifecycle` is offer-level: an imported copy carries every offer's seller key. Keep the `.pbix` out of the
-repository while it holds that table (decision of 4.11.2026), and show sellers only with anonymous labels (K22).
+repository while it holds that table (decision of 4.11.2026; `.gitignore` excludes `*.pbix`), and show sellers only
+with anonymous labels (K22). Publish the report as a PDF export turned into images, as in
+[reports/power_bi.md](../reports/power_bi.md): its pages are pictures without a text layer, so they carry nothing
+beyond what they show.
 
 ## Model
 
@@ -40,13 +46,19 @@ RETURN
     )
 ```
 
+A calculated column on it filters the depreciation chart to the newest week; it is computed again at each refresh:
+
+```DAX
+Last 7 days = 'Date'[Date] > MAX ( 'Date'[Date] ) - 7
+```
+
 **Segment table.** In Power Query, reference `daily_segment_prices`, keep `segment_id`, `model`, `storage_gb`,
 `segment_condition`, `generation`, `series`, `release_date`, `us_launch_price_usd`, and remove duplicates. Relate it
 one-to-many to `daily_segment_prices[segment_id]` and `price_index_basket[segment_id]`, and slice by its columns.
 
 **Anonymous sellers (K22).** In Power Query, reference `offer_lifecycle`, group by `seller_key` with the minimum of
 `first_seen`, sort by that date and then by `seller_key`, add an index column from 1 and a column
-`"Satıcı " & Text.From([Index])`. Sellers keep their label when new ones appear, because a new seller sorts last.
+`"Seller " & Text.From([Index])`. Sellers keep their label when new ones appear, because a new seller sorts last.
 Relate the table to `offer_lifecycle[seller_key]` and `daily_seller_positions[seller_key]`, and never put
 `seller_key` itself on a published page.
 
@@ -87,17 +99,28 @@ RETURN CALCULATE ( MAX ( daily_market[median_price_usd] ), 'Date'[Date] = LastDa
 
 `daily_market`'s medians move with the mix of models on sale, not only with prices; the index does not.
 
+The Offers and median price cards show text measures, so their format does not depend on the computer's settings.
+`FORMAT` follows the model's language, not Windows, so it is given the culture explicitly:
+
+```DAX
+Offers label = FORMAT ( [Offers], "#,0", "en-US" )
+
+Median price TL label = FORMAT ( [Median price TL], "#,0", "en-US" ) & " TL"
+
+Median price USD label = "$" & FORMAT ( [Median price USD], "#,0", "en-US" )
+```
+
 **Price index.** For the trend line, `Index TL = AVERAGE ( price_index[index_tl] )` (one row per day) and the same for
 `index_usd`. For cards:
 
 ```DAX
-Index TL, 7-day change =
+Index TL 7-day change =
 VAR LastDay = MAX ( price_index[snapshot_date] )
 VAR LatestValue = CALCULATE ( MAX ( price_index[index_tl] ), 'Date'[Date] = LastDay )
 VAR Before = CALCULATE ( MAX ( price_index[index_tl] ), 'Date'[Date] = LastDay - 7 )
 RETURN DIVIDE ( LatestValue - Before, Before )
 
-Index TL, change since a month earlier =
+Index TL 1-month change =
 VAR LastDay = MAX ( price_index[snapshot_date] )
 VAR LatestValue = CALCULATE ( MAX ( price_index[index_tl] ), 'Date'[Date] = LastDay )
 VAR Before = CALCULATE ( MAX ( price_index[index_tl] ), 'Date'[Date] = EDATE ( LastDay, -1 ) )
@@ -123,9 +146,9 @@ DIVIDE (
 )
 ```
 
-A scatter of `Price to US launch` against `Age (years)` with `model` as details, on the last 7 days and one
-condition (Mükemmel), is the cross-sectional depreciation curve. Above 1 is possible: Turkish prices include taxes the
-US price does not (plan 5.5).
+A scatter of `Price to US launch` against `Age (years)` with `model` as details, filtered on `'Date'[Last 7 days]`
+and one condition (Mükemmel), is the cross-sectional depreciation curve. Above 1 is possible: Turkish prices include
+taxes the US price does not (plan 5.5).
 
 **Condition differences (A2).** What a seller asks for a condition against its own Mükemmel offer of the same device
 and day; the seller mix stays out (a comparison of segment medians mixes condition and seller):
@@ -185,8 +208,9 @@ DIVIDE (
 )
 ```
 
-**Supply (A6).** `Offers in segments = SUM ( daily_segment_prices[offer_count] )` on a line or area chart by date with
-`model` as the legend; `Stock units = SUM ( daily_segment_prices[stock_units] )` counts units rather than offers.
+**Supply (A6).** `Offers in segments = SUM ( daily_segment_prices[offer_count] )` on a stacked area chart by date
+with `series` (or `model`) as the legend; `Stock units = SUM ( daily_segment_prices[stock_units] )` counts units
+rather than offers.
 
 **Repricing and time on sale (A7, A8).**
 
@@ -200,10 +224,38 @@ DIVIDE (
     COUNTROWS ( offer_lifecycle )
 )
 
-Days on sale, ended offers =
+Days on sale ended offers =
 VAR LastDay = MAX ( offer_lifecycle[last_seen] )
 RETURN CALCULATE ( MEDIAN ( offer_lifecycle[days_seen] ), offer_lifecycle[last_seen] < LastDay )
 ```
 
 An offer still listed on the latest day has not ended, so it is left out of the last measure (its time on sale is not
 known yet). An ended offer is not necessarily a sale (plan 10.1, A8).
+
+## Pages and export
+
+| Page | Visuals |
+|---|---|
+| Overview | a date slicer (between), seven cards, the TL and USD index |
+| Model explorer | series, model, condition and storage slicers; median price by condition over time; the depreciation scatter; condition differences |
+| Sellers | the seller map (log axis, a line at 0), the 15 largest sellers (a Top N filter on `Seller offers a day`), the spread between sellers |
+| Market dynamics | three repricing and time-on-sale cards, offers on sale by series, days on sale by condition (Çok İyi left out: too few offers) |
+
+**English number formats.** The model was created in a Turkish Power BI Desktop, and a model's language cannot be
+changed afterwards. Desktop formats visuals with the Windows regional format, so before an export:
+
+1. Set Windows' format to English (United States) with `intl.cpl` → Formats (on a managed computer the Settings app
+   may offer only Turkey), then open Desktop.
+2. Percentage measures keep the format string they were created with: select each (`Condition difference`,
+   `Seller position`, `Seller cheapest share`, `Price spread (IQR)`, the two index changes, `Offers cut at least once`)
+   and set Percentage again.
+3. Axis abbreviations (B for thousands) follow the interface language: set display units to None on TL axes.
+4. The card label measures above format themselves (`"en-US"`).
+
+Set the Windows format back afterwards.
+
+**Export.** Refresh first, on a network that reaches Neon. Clear the date slicer: a range set by hand stays fixed
+after a refresh and hides the new days. Clear any selected data point, which filters the other visuals. Give every
+page the same canvas type (Format page → Canvas settings, 16:9): a page with a larger canvas comes out shrunk. Then
+File → Export → Export to PDF, render each page to a PNG (for example with `pypdfium2`), crop the white margin and
+replace the images in `reports/power_bi/`.

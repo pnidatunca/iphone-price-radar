@@ -8,7 +8,7 @@ below the market; the market's figures, the deals and the model's health are pub
 **Live:** [Streamlit app](https://iphone-price-radar-v1.streamlit.app/) (market, deal radar, valuation, model health;
 on the free tier it sleeps when nobody visits, and its wake-up button starts it in under a minute)
 · [dbt documentation](https://pnidatunca.github.io/iphone-price-radar/) · [weekly model report](reports/model/weekly.md)
-· [pilot market report](reports/2026-11-pilot.md)
+· [pilot market report](reports/2026-11-pilot.md) · [Power BI report](reports/power_bi.md) (export of 10.12.2026)
 
 **Status (9.12.2026):** in production end to end. Nightly collection since 12.10.2026, dbt marts with tests, a price
 model retrained every week and scoring every offer every night, monitoring with Telegram alerts, and the Streamlit app.
@@ -80,7 +80,7 @@ the platform, the reports and the dashboard show aggregates or anonymous labels.
 | Layer | What runs | Read more |
 |---|---|---|
 | Collection | A polite crawler for Getmobil's variant pages (every seller of every in-stock variant), validation, a nightly load into PostgreSQL, a weekly Parquet archive, health checks | [pipeline](docs/pipeline.md), [feasibility](docs/feasibility.md), [data card](docs/data_card.md) |
-| Analytics | dbt staging, core and marts; a refurbished-iPhone price index; SQL analyses; market reports; a Power BI model | [dbt docs](https://pnidatunca.github.io/iphone-price-radar/), [analyses](docs/analyses.md), [Power BI](docs/power_bi.md) |
+| Analytics | dbt staging, core and marts; a refurbished-iPhone price index; SQL analyses; market reports; a four-page Power BI report | [dbt docs](https://pnidatunca.github.io/iphone-price-radar/), [analyses](docs/analyses.md), [Power BI report](reports/power_bi.md) and [model](docs/power_bi.md) |
 | Model | Offer-price pairs, a rolling backtest, LightGBM with monotonic constraints, conformalised quantile intervals, the deal rule, SHAP explanations | [model](docs/model.md), [model card](docs/model_card.md), [EDA](notebooks/eda.ipynb) |
 | MLOps | Weekly champion/challenger training with a fixed promotion rule, MLflow, nightly scoring and error tracking, PSI drift, rollback by a flag | [model in production](docs/model.md#in-production-plan-121-124), [weekly report](reports/model/weekly.md) |
 | App | Streamlit: Market, Deal radar, Valuation, Model health | [streamlit](docs/streamlit.md) |
@@ -142,7 +142,7 @@ Exclusion requests are honoured from the next run on.
 | `src/price_radar/analysis`, `notebooks/` | Analysis runner, report charts, EDA tables and the notebook |
 | `src/price_radar/monitoring`, `notify` | Health checks and Telegram |
 | `app/` | The Streamlit app |
-| `reports/` | Market reports, the weekly model report, figures |
+| `reports/` | Market reports, the weekly model report, the Power BI export, figures |
 | `docs/` | Method and operations |
 | `tests/` | The pytest suite, with page fixtures and synthetic offers |
 
