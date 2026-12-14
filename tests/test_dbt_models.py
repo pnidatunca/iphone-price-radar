@@ -444,15 +444,47 @@ def test_the_views_show_what_the_model_wrote_and_the_reader_can_read_them(db):
     )
     assert conn.execute("select deals from marts.model_monitoring").fetchone() == (16,)
     assert conn.execute("select status from marts.drift_reports").fetchone() == ("stable",)
-    for view in ("deal_radar", "valuations", "model_versions", "model_monitoring", "drift_reports"):
+
+    # A hand-labelled week (plan 11.8): 3 real deals, 1 not, 2 unsure (one gone), 1 not labelled yet.
+    marks = [
+        ("deal", None),
+        ("deal", None),
+        ("deal", None),
+        ("not_deal", "stale_expected"),
+        ("unsure", "gone"),
+        ("unsure", None),
+        (None, None),
+    ]
+    with conn.cursor() as cur:
+        cur.executemany(
+            "insert into ml.deal_labels (list_end, list_start, rank, offer_key, snapshot_date, model_version, model,"
+            " storage_gb, condition_raw, price_tl, expected_price_tl, deal_score, thin_segment, days_flagged,"
+            " offer_url, label, reason, note)"
+            " values (%s, %s, %s, %s, %s, 'v1', 'iPhone Air', 256, 'Mükemmel', 40000, 50000, 0.2, false, 1,"
+            " 'https://getmobil.com/x', %s, %s, 'a note')",
+            [
+                (day, day - timedelta(days=6), rank, f"getmobil:{rank}:1", day, label, reason)
+                for rank, (label, reason) in enumerate(marks, start=1)
+            ],
+        )
+    precision = conn.execute(
+        "select listed, labeled, real_deals, not_deals, unsure, listings_gone, deal_precision, stale_expected,"
+        " model_versions from marts.deal_precision"
+    ).fetchall()
+    assert precision == [(7, 6, 3, 1, 2, 1, Decimal("0.750"), 1, "v1")]
+    columns = [c.name for c in conn.execute("select * from marts.deal_precision limit 0").description]
+    assert not {"offer_key", "offer_url", "note", "model"} & set(columns)
+
+    views = ("deal_radar", "valuations", "model_versions", "model_monitoring", "drift_reports", "deal_precision")
+    for view in views:
         readable = conn.execute("select has_table_privilege(%s, %s, 'select')", (READER, f"marts.{view}")).fetchone()
         assert readable == (True,), view
     hidden = conn.execute(
         "select has_table_privilege(%s, 'ml.offer_scores', 'select'), has_table_privilege(%s, 'ml.model_versions',"
-        " 'select')",
-        (READER, READER),
+        " 'select'), has_table_privilege(%s, 'ml.deal_labels', 'select')",
+        (READER, READER, READER),
     ).fetchone()
-    assert hidden == (False, False)
+    assert hidden == (False, False, False)
 
 
 def test_a_full_rebuild_gives_the_marts_the_incremental_runs_built(db):

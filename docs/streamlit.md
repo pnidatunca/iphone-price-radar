@@ -9,12 +9,14 @@ visitors do not keep Neon's compute awake.
 | Market (K14) | `app/market.py` | `daily_market`, `price_index`, `daily_segment_prices`, `daily_condition_premiums` |
 | Deal radar (K10) | `app/deals.py` | `deal_radar`, `model_monitoring` |
 | Valuation | `app/valuation.py` | `valuations`, `model_monitoring` |
-| Model health | `app/health.py` | `model_versions`, `model_monitoring`, `drift_reports` |
+| Model health | `app/health.py` | `model_versions`, `model_monitoring`, `drift_reports`, `deal_precision` |
 
-The last four marts are views over the tables the model's jobs write (`ml.offer_scores`, `ml.valuations`,
-`ml.model_versions`, `ops.model_monitoring`, `ops.drift_reports`), so they show the nightly scoring as soon as it is
-written; the role reads them through the views and cannot read the tables. The transform creates those tables before
-every build (`price_radar.storage.model_tables`), so the views build on a new database too. Deal radar names no seller
+The marts of the last three pages are views over the tables the model's jobs write (`ml.offer_scores`,
+`ml.valuations`, `ml.model_versions`, `ops.model_monitoring`, `ops.drift_reports`, `ml.deal_labels`), so they show the
+nightly scoring as soon as it is written; the role reads them through the views and cannot read the tables. The
+transform creates those tables before every build (`price_radar.storage.model_tables`), so the views build on a new
+database too. `deal_precision` holds counts of the hand-labelled weeks only (plan 11.8, [docs/model.md](model.md)):
+no offer, link or note. Deal radar names no seller
 (K22): its link opens the offer on Getmobil, whose page names it. Valuation looks the choice up in the grid the nightly
 scoring writes, so the app holds neither the model nor a storage token.
 

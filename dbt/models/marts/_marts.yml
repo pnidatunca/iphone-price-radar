@@ -367,3 +367,17 @@ models:
       - unique_combination:
           arguments:
             columns: [week_end, column_name]
+
+  - name: deal_precision
+    description: >
+      Precision@20 of the deal list, one row per hand-labelled week (plan 11.8): the week's top deals as listed and
+      labelled in ml.deal_labels, counted by label and reason. Precision is real deals among the decided ones (the
+      unsure are left out and counted). Counts only, no offer, link, seller or note. The Model Health page reads it.
+    columns:
+      - name: list_end
+        description: The week's last scored day; the list holds the deals of the 7 scored days up to it.
+        data_tests: [unique, not_null]
+      - name: deal_precision
+        description: real_deals / (real_deals + not_deals), empty while no offer is decided.
+      - name: listings_gone
+        description: Unsure because the listing was gone when checked (a real deal may sell within days).

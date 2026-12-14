@@ -1,8 +1,9 @@
 """The Model Health page (plan 13, 12.3-12.4): the model in production and how well it is doing.
 
-It reads three views over the model's tables: marts.model_versions (every weekly training and its decision),
-marts.model_monitoring (the nightly scoring's counts and the champion's error on the prices first seen each day) and
-marts.drift_reports (the latest weekly drift report). Aggregates only.
+It reads four views over the model's tables: marts.model_versions (every weekly training and its decision),
+marts.model_monitoring (the nightly scoring's counts and the champion's error on the prices first seen each day),
+marts.drift_reports (the latest weekly drift report) and marts.deal_precision (precision@20 of the hand-labelled weeks,
+plan 11.8). Aggregates only.
 """
 
 from __future__ import annotations
@@ -39,6 +40,24 @@ QUERIES = {
         order by psi desc
     """,
 }
+PRECISION_QUERY = {
+    "precision": """
+        select list_end, list_start, listed, labeled, real_deals, not_deals, unsure, listings_gone,
+               deal_precision::float8 as deal_precision, parse_errors, defects, low_battery, stale_expected,
+               other_reasons, model_versions
+        from marts.deal_precision
+        where labeled > 0
+        order by list_end
+    """,
+}
+# The reasons of a false alarm (price_radar.model.labels), most telling first.
+REASON_NAMES = {
+    "stale_expected": "expected price above the market",
+    "defects": "defect or missing part",
+    "parse_errors": "parsed as another device",
+    "low_battery": "low battery",
+    "other_reasons": "other",
+}
 COLUMN_NAMES = {
     "price_usd": "price (USD)",
     "predicted_usd": "prediction (USD)",
@@ -54,6 +73,11 @@ COLUMN_NAMES = {
 @st.cache_data(ttl=CACHE_TTL, show_spinner="Reading the model's records…")
 def load_health() -> dict[str, pd.DataFrame]:
     return read(QUERIES)
+
+
+@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+def load_precision() -> pd.DataFrame:
+    return read(PRECISION_QUERY)["precision"]
 
 
 def champion(versions: pd.DataFrame) -> pd.Series | None:
@@ -83,6 +107,28 @@ def trainings(versions: pd.DataFrame) -> pd.DataFrame:
             "Decision": latest["decision"],
             "Why": latest["reason"],
             "Version": latest["version"],
+        }
+    ).reset_index(drop=True)
+
+
+def precision_table(weeks: pd.DataFrame) -> pd.DataFrame:
+    """Every hand-labelled week, latest first, as the page shows it."""
+    latest = weeks.iloc[::-1]
+
+    def reasons(row: pd.Series) -> str:
+        parts = [f"{name} {int(row[column])}" for column, name in REASON_NAMES.items() if row[column]]
+        return ", ".join(parts) or "–"
+
+    return pd.DataFrame(
+        {
+            "Week": [f"{a:%d.%m}–{b:%d.%m.%Y}" for a, b in zip(latest["list_start"], latest["list_end"], strict=True)],
+            "Checked": latest["labeled"],
+            "Real deals": latest["real_deals"],
+            "Not deals": latest["not_deals"],
+            "Unsure": latest["unsure"],
+            "Precision": latest["deal_precision"].map(lambda p: "–" if pd.isna(p) else f"{100 * p:.0f}%"),
+            "Why not a deal": latest.apply(reasons, axis=1),
+            "Model": latest["model_versions"],
         }
     ).reset_index(drop=True)
 
@@ -200,6 +246,25 @@ def render() -> None:
         st.subheader("Deals a day")
         if not monitoring.empty:
             st.altair_chart(deals_chart(monitoring, mode), width="stretch", alt="Bar chart of the deals of each day")
+
+    st.subheader("Are the deals real?")
+    try:
+        weeks = load_precision()
+    except DataUnavailable:
+        weeks = pd.DataFrame()
+    if weeks.empty:
+        st.info(
+            "No hand-checked week yet. Each week the 20 largest deals are checked by hand, and precision@20 is the "
+            "share of real deals among them."
+        )
+    else:
+        st.dataframe(precision_table(weeks), hide_index=True, width="stretch")
+        st.caption(
+            "Each week the 20 largest deals of the last 7 scored days are checked by hand on Getmobil. A real deal is "
+            "the phone it was read as, at least 5% below the median of the other sellers on its page, with no "
+            "disclosed defect behind its price. Precision counts the real deals among the decided ones; the unsure "
+            "(listing gone, too little information) are left out."
+        )
 
     st.subheader("Weekly trainings")
     st.dataframe(trainings(versions), hide_index=True, width="stretch")

@@ -128,7 +128,7 @@ The Streamlit app in `app/` is the public live view of the marts. The Market pag
 index, depreciation by model age and the price of each condition. Deal radar lists the latest day's deals with
 filters, a link to each offer and why the model expects more; Valuation gives the expected price and 80% range of a
 chosen model, storage and condition with its explanation; Model health shows the model in production, its error on new
-prices night by night, the weekly trainings and the drift report. It reads the marts only, through a read-only database
+prices night by night, the hand-checked precision@20 of the deal list, the weekly trainings and the drift report. It reads the marts only, through a read-only database
 role (the model's tables reach it through views), and caches them for two hours; [docs/streamlit.md](streamlit.md)
 describes the role and the deployment on Streamlit Community Cloud. Run it locally with
 `uv run --group app streamlit run app/streamlit_app.py` and `RADAR_READER_URL` set.

@@ -37,6 +37,8 @@ sources:
         description: One row per scored day, device and condition, priced as a typical offer of its segment (`price_radar.model.score`).
       - name: model_versions
         description: One row per weekly training, with the champion flag (`price_radar.model.production`).
+      - name: deal_labels
+        description: One row per week and listed offer, the week's top deals and their hand labels (`price_radar.model.labels`, plan 11.8).
 
   - name: ref
     description: Reference tables maintained outside dbt (the seeds ref.devices and ref.condition_map are dbt's own).

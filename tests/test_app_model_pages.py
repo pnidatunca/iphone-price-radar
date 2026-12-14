@@ -139,6 +139,28 @@ def health_frames():
     return {"versions": versions, "monitoring": monitoring, "drift": drift}
 
 
+def precision_frame():
+    return pd.DataFrame(
+        {
+            "list_end": [DAY],
+            "list_start": [DAY - timedelta(days=6)],
+            "listed": [20],
+            "labeled": [20],
+            "real_deals": [13],
+            "not_deals": [5],
+            "unsure": [2],
+            "listings_gone": [1],
+            "deal_precision": [0.722],
+            "parse_errors": [0],
+            "defects": [2],
+            "low_battery": [0],
+            "stale_expected": [3],
+            "other_reasons": [0],
+            "model_versions": ["20261207-081658"],
+        }
+    )
+
+
 def page(module_name: str) -> AppTest:
     return AppTest.from_string(f"import {module_name}\n{module_name}.render()", default_timeout=60)
 
@@ -248,11 +270,38 @@ def test_the_champion_the_fresh_error_and_the_trainings():
 
 def test_the_model_health_page(monkeypatch):
     monkeypatch.setattr(health, "load_health", health_frames)
+    monkeypatch.setattr(health, "load_precision", lambda: precision_frame().iloc[:0])
     app = page("health").run()
     assert not app.exception
     assert [m.label for m in app.metric] == ["Model in production", "Test MAPE", "MAPE, last 7 days", "Deals today"]
     assert app.metric[0].value == "20261203-092828" and app.metric[3].value == "16"
     assert len(app.get("vega_lite_chart")) == 2 and len(app.dataframe) == 2
+    assert "No hand-checked week yet" in app.info[0].value
+
+
+def test_the_precision_of_the_hand_checked_weeks():
+    shown = health.precision_table(precision_frame())
+    assert shown.loc[0, "Week"] == f"{DAY - timedelta(days=6):%d.%m}–{DAY:%d.%m.%Y}"
+    assert (shown.loc[0, "Checked"], shown.loc[0, "Real deals"], shown.loc[0, "Precision"]) == (20, 13, "72%")
+    assert shown.loc[0, "Why not a deal"] == "expected price above the market 3, defect or missing part 2"
+    undecided = health.precision_table(
+        precision_frame().assign(deal_precision=float("nan"), defects=0, stale_expected=0)
+    )
+    assert (undecided.loc[0, "Precision"], undecided.loc[0, "Why not a deal"]) == ("–", "–")
+
+
+def test_the_model_health_page_with_a_checked_week_and_without_the_view(monkeypatch):
+    monkeypatch.setattr(health, "load_health", health_frames)
+    monkeypatch.setattr(health, "load_precision", precision_frame)
+    app = page("health").run()
+    assert not app.exception and len(app.dataframe) == 3
+
+    def missing():
+        raise health.DataUnavailable("UndefinedTable")
+
+    monkeypatch.setattr(health, "load_precision", missing)  # before the transform has built the view
+    app = page("health").run()
+    assert not app.exception and len(app.dataframe) == 2 and "No hand-checked week yet" in app.info[0].value
 
 
 def test_the_model_health_page_before_any_model(monkeypatch):
