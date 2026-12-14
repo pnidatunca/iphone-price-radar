@@ -57,7 +57,7 @@ def test_the_archive_recheck_window_stays_out_of_the_cut():
     values["retention"]["rejected_days"] = 20  # three weeks; the archive reads the last two again
     with pytest.raises(ValidationError, match="recheck_weeks"):
         Settings.model_validate(values)
-    assert load_settings().retention.delete is False  # until the owner switches it on
+    assert load_settings().retention.delete is True  # switched on by the owner on 14.12.2026
 
 
 def test_messages_name_tables_weeks_and_counts():

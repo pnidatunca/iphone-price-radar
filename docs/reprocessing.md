@@ -40,9 +40,11 @@ first kept row has no payload keeps the latest payload row before the cut (its a
 the payload from it and leaves the rows before the latest cut (`ops.retention_runs.kept_from`) out. Each cut week is
 recorded in `ops.retention_runs`; after its cut the archive refuses to rewrite the week with fewer rows.
 
-Until `retention.delete` is `true` the step only reports what it would delete and the result of the checks (job
-summary and an annotation). It is switched on by the owner after an `archive-check` run (Actions, Run workflow) shows
-that the marts rebuilt from the archive equal production's and that the retention report has no failed check.
+With `retention.delete` set to `false` the step only reports what it would delete and the result of the checks (job
+summary and an annotation). The owner switched it on on 14.12.2026, after `archive-check` run 49304714270 (Actions,
+Run workflow) had restored the eight archived weeks (2026-W42 to W49), found every mart rebuilt from them equal to
+production's, and reported no failed check. The step sends a Telegram message for every night it deletes a week and
+for a failed check; a failed check deletes nothing and turns the job red.
 
 ## While raw holds every day (until 17.01.2027)
 

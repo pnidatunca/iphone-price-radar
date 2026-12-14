@@ -116,8 +116,8 @@ jobs:
         run: uv run python -m price_radar.model.score --summary "$GITHUB_STEP_SUMMARY" --annotate --notify always
       - name: Retention
         # Plan 8.3: only after a clean dbt build, the detail past its retention goes, in whole weeks and only if the
-        # weekly archive holds it (price_radar.archive.retention). Until settings retention.delete is true the step
-        # only reports what it would delete. A failed check turns the job red and goes to Telegram.
+        # weekly archive holds it (price_radar.archive.retention; settings retention.delete is true since 14.12.2026,
+        # false would only report). Deleted weeks and a failed check go to Telegram; a failed check turns the job red.
         if: always() && steps.guard.outputs.skip != 'true' && steps.transform.outcome == 'success'
         env:
           DAGSHUB_USER_TOKEN: ${{ secrets.DAGSHUB_USER_TOKEN }}

@@ -107,9 +107,9 @@ on the day, the segment (model + storage + condition) and the price in dollars. 
 ## Retention and versions
 
 - **Retention.** The detail (offers and the fact table) is kept 90 days in the database, rejected offers 30 days, run
-  records 180 days; the marts keep their daily figures permanently. Deletion waits for the owner's switch
-  (`retention.delete`); until then nothing is deleted. Every complete week is in the archive and can be restored
-  ([docs/reprocessing.md](reprocessing.md)).
+  records 180 days; the marts keep their daily figures permanently. Deletion is on since 14.12.2026
+  (`retention.delete`): the first offer rows (12-18.10.2026) go on 17.01.2027, then one week every Monday. Every
+  complete week is in the archive and can be restored ([docs/reprocessing.md](reprocessing.md)).
 - **Parser versions.** `parser_version` names the parser of each row (`getmobil-2` since list prices were added). The
   listing parser reads both layouts Getmobil has used (up to 7.12.2026 and from 8.12.2026).
 

@@ -74,11 +74,11 @@ is a warning.
 ## Retention
 
 After a clean build the retention step deletes the detail past its retention (raw offers and the fact table 90 days,
-rejected offers 30, run records 180) in whole weeks, and only weeks whose rows match their archived file
-(`python -m price_radar.archive.retention`). Until the owner switches it on (`retention.delete` in
-`config/settings.yaml`) it only reports what it would delete. `python -m price_radar.archive.restore` loads the archive
-back into a scratch PostgreSQL to rebuild a mart; the manual `archive-check` workflow runs that restore on a throwaway
-server, builds the models there and compares the rebuilt marts with production's.
+rejected offers 30, run records 180) in whole weeks, and only weeks whose rows match their archived file (`python -m
+price_radar.archive.retention`). It deletes since 14.12.2026 (`retention.delete` in `config/settings.yaml`; set to false
+it only reports what it would delete); the first offer rows go on 17.01.2027. `python -m price_radar.archive.restore`
+loads the archive back into a scratch PostgreSQL to rebuild a mart; the manual `archive-check` workflow runs that
+restore on a throwaway server, builds the models there and compares the rebuilt marts with production's.
 
 ## Documentation and BI
 

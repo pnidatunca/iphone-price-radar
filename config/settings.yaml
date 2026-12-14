@@ -51,9 +51,10 @@ retention:
   score_days: 30                 # ml.offer_scores
   rejected_days: 30              # raw.rejected_offers
   ops_days: 180                  # ops.pipeline_runs
-  # false: the nightly step only reports what it would delete and whether the archive holds it. The owner switches
-  # it on after reading that report.
-  delete: false
+  # true since 14.12.2026: the owner switched deletion on after archive-check run 49304714270 (every mart rebuilt from
+  # the archive equal to production's, every retention check passed). false: the nightly step only reports what it
+  # would delete and whether the archive holds it.
+  delete: true
 
 archive:
   # Weekly Parquet archive (plan 8.3) in the S3-compatible storage of a private DagsHub repository. The token
