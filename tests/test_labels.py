@@ -1,4 +1,4 @@
-"""Hand-labelled deals and precision@20 (plan 11.8): the week's list, the file for Excel and the labels read back."""
+"""Labelled deals and precision@20 (plan 11.8): the week's list, the file for Excel and the labels read back."""
 
 from __future__ import annotations
 

@@ -1,5 +1,5 @@
--- Precision@20 of the deal list, one row per hand-labelled week (plan 11.8, Model Health page): the week's top deals
--- as listed and labelled by hand in ml.deal_labels (price_radar.model.labels). Counts only: no offer, link, seller or
+-- Precision@20 of the deal list, one row per labelled week (plan 11.8, Model Health page): the week's top deals
+-- as listed and labelled in ml.deal_labels (price_radar.model.labels). Counts only: no offer, link, seller or
 -- note. Precision is real deals among the decided ones; the unsure are left out and counted next to it.
 
 {{ config(materialized='view') }}

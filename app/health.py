@@ -2,7 +2,7 @@
 
 It reads four views over the model's tables: marts.model_versions (every weekly training and its decision),
 marts.model_monitoring (the nightly scoring's counts and the champion's error on the prices first seen each day),
-marts.drift_reports (the latest weekly drift report) and marts.deal_precision (precision@20 of the hand-labelled weeks,
+marts.drift_reports (the latest weekly drift report) and marts.deal_precision (precision@20 of the labelled weeks,
 plan 11.8). Aggregates only.
 """
 
@@ -112,7 +112,7 @@ def trainings(versions: pd.DataFrame) -> pd.DataFrame:
 
 
 def precision_table(weeks: pd.DataFrame) -> pd.DataFrame:
-    """Every hand-labelled week, latest first, as the page shows it."""
+    """Every labelled week, latest first, as the page shows it."""
     latest = weeks.iloc[::-1]
 
     def reasons(row: pd.Series) -> str:
@@ -254,16 +254,16 @@ def render() -> None:
         weeks = pd.DataFrame()
     if weeks.empty:
         st.info(
-            "No hand-checked week yet. Each week the 20 largest deals are checked by hand, and precision@20 is the "
-            "share of real deals among them."
+            "No checked week yet. Each week the 20 largest deals are checked, and precision@20 is the share of real "
+            "deals among them."
         )
     else:
         st.dataframe(precision_table(weeks), hide_index=True, width="stretch")
         st.caption(
-            "Each week the 20 largest deals of the last 7 scored days are checked by hand on Getmobil. A real deal is "
-            "the phone it was read as, at least 5% below the median of the other sellers on its page, with no "
-            "disclosed defect behind its price. Precision counts the real deals among the decided ones; the unsure "
-            "(listing gone, too little information) are left out."
+            "Each week the 20 largest deals of the last 7 scored days are checked. A real deal is the phone its page "
+            "shows, priced at least 5% below the median of the other sellers of the same phone on the day it was "
+            "flagged, with no disclosed defect behind its price. Precision counts the real deals among the decided "
+            "ones; the unsure (listing gone, too little information) are left out."
         )
 
     st.subheader("Weekly trainings")

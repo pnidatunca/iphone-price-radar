@@ -15,7 +15,7 @@ The marts of the last three pages are views over the tables the model's jobs wri
 `ml.valuations`, `ml.model_versions`, `ops.model_monitoring`, `ops.drift_reports`, `ml.deal_labels`), so they show the
 nightly scoring as soon as it is written; the role reads them through the views and cannot read the tables. The
 transform creates those tables before every build (`price_radar.storage.model_tables`), so the views build on a new
-database too. `deal_precision` holds counts of the hand-labelled weeks only (plan 11.8, [docs/model.md](model.md)):
+database too. `deal_precision` holds counts of the labelled weeks only (plan 11.8, [docs/model.md](model.md)):
 no offer, link or note. Deal radar names no seller
 (K22): its link opens the offer on Getmobil, whose page names it. Valuation looks the choice up in the grid the nightly
 scoring writes, so the app holds neither the model nor a storage token.

@@ -1,4 +1,4 @@
-"""Hand-labelled deals and precision@20 (plan 11.8): is a deal the model flags really one?
+"""Labelled deals and precision@20 (plan 11.8): is a deal the model flags really one?
 
     python -m price_radar.model.labels export [--days 7] [--top 20] [--end YYYY-MM-DD] [--out FILE]
     python -m price_radar.model.labels load FILE
@@ -22,9 +22,9 @@ the reasons of the false alarms.
 
 Labels (as typed in the file, with or without Turkish letters, or the English code):
 
-- **gerçek fırsat** (`deal`): the page is the device it was parsed as (model, storage, condition); at the listed
-  price the offer is at least 5% below the median of the other sellers on its page; no disclosed defect or missing
-  part explains the price.
+- **gerçek fırsat** (`deal`): the page is the device it was parsed as (model, storage, condition); on the day it was
+  flagged the offer was at least 5% below the median of the other sellers of the same phone (the same variant, else
+  the same model, storage and condition in other colours); no disclosed defect or missing part explains the price.
 - **değil** (`not_deal`): not a deal; needs a reason.
 - **belirsiz** (`unsure`): cannot be told; a reason is optional.
 
@@ -38,13 +38,13 @@ Reasons:
 | piyasa | stale_expected | değil | Other sellers of the same phone ask as little: the expected price lags the market. |
 | diğer | other | değil | Anything else (say what in the note). |
 | kalkmış | gone | belirsiz | The listing is gone (sold or withdrawn). |
-| yetersiz | unclear | belirsiz | Too little on the page to tell. |
+| yetersiz | unclear | belirsiz | Too little to compare with. |
 
 Precision@20 is the share of real deals among the decided ones: real / (real + not), the unsure left out and reported
 next to it (owner's decision, 14.12.2026). A real deal may sell within days, so the listings gone are counted too.
-When the offer is gone but its page still lists other sellers, the 5% rule is checked at the listed price: an offer
-that was not 5% below their median was no deal (değil, piyasa); one that was stays belirsiz, kalkmış, since its
-defects cannot be checked any more (owner's decision, 14.12.2026).
+An offer gone when checked is still compared with its day's prices: one that was not 5% below the others was no deal
+(değil, piyasa); one that was stays belirsiz, kalkmış, since a listing withdrawn within days may have sold or may have
+been a pricing error (owner's decision, 14.12.2026).
 
 Privacy (K12, K22): the file is offer-level and stays under the git-ignored `data/`; export and load refuse to run on
 GitHub Actions, whose logs are public, and print counts only. A note may not hold a link, and must not name a seller.

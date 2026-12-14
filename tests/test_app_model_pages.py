@@ -276,7 +276,7 @@ def test_the_model_health_page(monkeypatch):
     assert [m.label for m in app.metric] == ["Model in production", "Test MAPE", "MAPE, last 7 days", "Deals today"]
     assert app.metric[0].value == "20261203-092828" and app.metric[3].value == "16"
     assert len(app.get("vega_lite_chart")) == 2 and len(app.dataframe) == 2
-    assert "No hand-checked week yet" in app.info[0].value
+    assert "No checked week yet" in app.info[0].value
 
 
 def test_the_precision_of_the_hand_checked_weeks():
@@ -301,7 +301,7 @@ def test_the_model_health_page_with_a_checked_week_and_without_the_view(monkeypa
 
     monkeypatch.setattr(health, "load_precision", missing)  # before the transform has built the view
     app = page("health").run()
-    assert not app.exception and len(app.dataframe) == 2 and "No hand-checked week yet" in app.info[0].value
+    assert not app.exception and len(app.dataframe) == 2 and "No checked week yet" in app.info[0].value
 
 
 def test_the_model_health_page_before_any_model(monkeypatch):

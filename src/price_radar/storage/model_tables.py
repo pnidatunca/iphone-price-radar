@@ -120,8 +120,8 @@ create table if not exists ops.drift_reports (
     primary key (week_end, column_name)
 );
 """
-# Hand-labelled deals (plan 11.8, price_radar.model.labels): each week's list of the top deals, one row per offer, with
-# what the scoring said about it and, once checked by hand, its label. Kept for good (no retention rule).
+# Labelled deals (plan 11.8, price_radar.model.labels): each week's list of the top deals, one row per offer, with
+# what the scoring said about it and, once checked, its label. Kept for good (no retention rule).
 LABELS_DDL = """
 create schema if not exists ml;
 create table if not exists ml.deal_labels (

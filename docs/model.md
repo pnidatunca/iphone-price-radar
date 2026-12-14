@@ -167,35 +167,38 @@ update ml.model_versions set champion = true, promoted_at = now() where version 
 commit;
 ```
 
-## Hand-labelled deals (plan 11.8)
+## Labelled deals (plan 11.8)
 
 Coverage and error say how well the model prices; they cannot say whether a flagged deal is one a buyer would take.
-Once a week the top 20 deals are checked by hand, and **precision@20** is the share of real deals among them.
+Once a week the top 20 deals are checked one by one, and **precision@20** is the share of real deals among them.
 
 1. **Export** (`python -m price_radar.model.labels export`): the deals of the last 7 scored days in `ml.offer_scores`,
    each offer once, on the day of its highest deal score, ranked by that score. The first 20 are stored in
    `ml.deal_labels`, with the model version, prices and days flagged, and written to
    `data/labels/deals_<last day>.csv` for Excel in Turkish (`;`, UTF-8 with a byte-order mark). The week's list is
    fixed from then on: a later export of the same week writes the stored list with its labels.
-2. **Label** within a day or two, before the listings sell: open each link in the browser, which shows the offer
-   with its seller selected, and type a label and a reason into the file.
+2. **Check** within a day or two, before the listings sell. Each offer's page is opened: does it show the device the
+   offer was parsed as (model, storage, condition), and is the offer still on sale? Its price is compared with the
+   other sellers of the same phone on the day it was flagged, from the stored offers of that day: the other sellers
+   of the same variant, or, when it had none, the other sellers of the same model, storage and condition in other
+   colours (the offer's own seller left out). Getmobil's pages carry no description of a seller's own unit, so a
+   defect can only show in the platform's condition grade, which the model already uses. Each row gets a label, a
+   reason and a note with the evidence (counts and prices, never a seller), and every row is reviewed before loading.
 3. **Load** (`python -m price_radar.model.labels load <file>`): the file is checked row by row against the stored
    list (rank and device) and stored only if every row is right; loading it again changes nothing. It prints
    precision@20, the reasons of the false alarms and the counts by model.
 
 | Label (in the file) | Code | When |
 |---|---|---|
-| gerçek fırsat | `deal` | The page is the parsed device (model, storage, condition); at the listed price the offer is at least 5% below the median of the other sellers on its page; no disclosed defect or missing part explains the price. |
-| değil | `not_deal` | Not a deal, with one reason: `parse_error` (ayrıştırma: another device), `defect` (kusur: disclosed defect or missing part), `battery` (pil: low battery health), `stale_expected` (piyasa: other sellers ask as little, the expected price lags the market), `other` (diğer, said in the note). |
-| belirsiz | `unsure` | Cannot be told: `gone` (kalkmış: the listing is gone) or `unclear` (yetersiz: too little on the page). |
+| gerçek fırsat | `deal` | The page shows the parsed device (model, storage, condition); on the day it was flagged the offer was at least 5% below the median of the other sellers of the same phone; no disclosed defect or missing part explains the price. |
+| değil | `not_deal` | Not a deal, with one reason: `parse_error` (ayrıştırma: another device), `defect` (kusur: disclosed defect or missing part), `battery` (pil: low battery health), `stale_expected` (piyasa: other sellers asked as little, the expected price lags the market), `other` (diğer, said in the note). |
+| belirsiz | `unsure` | Cannot be told: `gone` (kalkmış: the listing is gone) or `unclear` (yetersiz: too little to compare with). |
 
 Precision@20 = real / (real + not): the unsure are left out and reported next to it, the listings gone among them
-(decision of 14.12.2026). A real deal can sell within days, so many listings gone would bias precision downward.
-To keep the gone ones decidable where possible, the 5% rule is still checked when the offer is gone but its page lists
-other sellers: an offer that was not at least 5% below their median at the listed price was no deal (`not_deal`,
-`stale_expected`); one that was stays `unsure`, `gone`, since its defects can no longer be checked (decision of
-14.12.2026). When the page shows no other seller, the offer is compared with another colour of the same model, storage
-and condition.
+(decision of 14.12.2026). An offer no longer on sale when checked is still compared with its day's prices: one that
+was not at least 5% below the others was no deal (`not_deal`, `stale_expected`); one that was stays `unsure`, `gone`
+(decision of 14.12.2026), because a listing withdrawn within days may have sold or may have been a pricing error, and
+the page cannot tell which. A real deal can sell within days, so many listings gone would bias precision downward.
 The false alarms' reasons point at the next feature or rule: many `stale_expected` mean the model lags a falling
 market, many `parse_error` a parser fix.
 
@@ -203,6 +206,32 @@ The list is offer-level: it stays under the git-ignored `data/` (K12), export an
 Actions (public logs) and print counts only, and the file has no offer key, seller id or seller name column; its link
 is the one the Deal radar page shows (K22). A note may not hold a link and must not name a seller. `ml.deal_labels`
 is kept for good, and the app reads it only through the weekly figures of `marts.deal_precision`.
+
+### Weekly results
+
+| Week (scored days) | Model | Listed | Real | Not | Unsure | Precision@20 |
+|---|---|---|---|---|---|---|
+| 7-13.12.2026 (6 days, no data on 8.12) | 20261207-081658 | 20 | 11 | 0 | 9 (all gone) | 100% (11 of 11) |
+
+The first week, checked on 14.12.2026:
+
+- **No false alarm.** Every page showed the parsed device, and every offer was 8-52% below the median of the other
+  sellers of the same phone on its day. The 11 still on sale had not changed their price. With 11 decided offers the
+  measure is rough: the 95% interval of 11 out of 11 starts at 72% (Clopper-Pearson). No false alarm also means no
+  reason to change the rule or `model.deal_min_discount` (8%) yet.
+- **Nine listings were gone within a day to a week**, among them all three iPhone Air offers and three iPhone 12
+  256 GB offers priced only 300 TL above the same seller's 128 GB: sold, or withdrawn as a pricing error. Whether the
+  iPhone Air deals of early December were real stays open.
+- **One seller makes most of the list.** 17 of the 20 offers were the platform's own stock (Getmobil selling its own
+  phones), each phone priced alike in several colours (iPhone 12 128 GB and 256 GB İyi, iPhone 13 128 GB İyi,
+  iPhone 14 Plus 128 GB Mükemmel), 14-52% below the other sellers; the other three came from two sellers. The deals
+  are real, but the top 20 shows one seller's price lines rather than 20 separate bargains: the seller is the part of
+  the spread the model leaves out (K16). One row per seller and phone on the Deal radar page would show more of the
+  market.
+- **Thin comparisons.** Two offers had a single other seller to compare with, and six had none in their own colour
+  and were compared with other colours.
+- By model: iPhone 12 9 listed (5 real, 4 gone), iPhone 13 4 (4 real), iPhone 14 Plus 4 (2 real, 2 gone), iPhone Air
+  3 (3 gone).
 
 ## Results
 
@@ -264,7 +293,8 @@ The deal rule K10 (below the 95% lower bound and at least 8% below the expected 
 | 27.11-3.12 | 5.3 | 12.0 | 12.6% |
 
 That is within the plan's aim of a few to 20 deals a day (plan 11.7). The rise in late November follows the wider
-spread of the same weeks. Whether the deals are real is measured with precision@20 on hand-labelled deals (plan 11.8).
+spread of the same weeks. Whether the deals are real is measured with precision@20 on labelled deals (plan 11.8):
+all 11 decided offers of the first week, 7-13.12.2026, were real ([Labelled deals](#labelled-deals-plan-118)).
 
 M1's coefficients on the latest fold of the first backtest (data 12.10-7.11, 5,912 pairs):
 

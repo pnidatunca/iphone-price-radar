@@ -445,7 +445,7 @@ def test_the_views_show_what_the_model_wrote_and_the_reader_can_read_them(db):
     assert conn.execute("select deals from marts.model_monitoring").fetchone() == (16,)
     assert conn.execute("select status from marts.drift_reports").fetchone() == ("stable",)
 
-    # A hand-labelled week (plan 11.8): 3 real deals, 1 not, 2 unsure (one gone), 1 not labelled yet.
+    # A labelled week (plan 11.8): 3 real deals, 1 not, 2 unsure (one gone), 1 not labelled yet.
     marks = [
         ("deal", None),
         ("deal", None),

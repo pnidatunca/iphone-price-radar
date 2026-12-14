@@ -76,7 +76,10 @@ In production:
   offers; the champion before it gave 7.8%, +3.4%, 90% and 22 deals.
 - **Drift** (1-7.12 against the four weeks before): every feature, the price and the prediction stable, largest PSI
   0.048 (prediction).
-- **Precision@20** of the deal list: not measured yet. The first hand-labelled week is due in December (plan 11.8).
+- **Precision@20** of the deal list (plan 11.8), first week 7-13.12 (20 offers): **100%**, all 11 decided offers
+  real deals: the page showed the parsed phone, priced 8-52% below the other sellers of the same phone that day. Nine
+  listings were gone when checked and are left out. With 11 offers the 95% interval starts at 72%
+  ([docs/model.md](model.md#labelled-deals-plan-118)).
 
 ## What drives the price
 
@@ -115,8 +118,11 @@ and MLflow get these figures for every challenger.
 
 - **New models have little history.** A model released a few months ago has few pairs, all of them young, and its
   price falls fastest in its first year. In early December most of the largest deals were iPhone Air offers: real
-  discounts, or an expected price that lags a falling market. Precision@20 will tell; until then such a deal deserves
-  a second look.
+  discounts, or an expected price that lags a falling market. The first checked week (7-13.12) had three, all gone
+  when checked, so this stays open; such a deal deserves a second look.
+- **The deal list follows a few sellers' prices.** The model leaves the seller out (K16), so a seller who prices a
+  whole line low fills the list: 17 of the first checked week's top 20 were the platform's own stock, the same phone
+  in several colours. Those deals were real, but they are one seller's price lines rather than 20 separate bargains.
 - **Prices drift down.** The price index fell about 3% a month in November 2026; a model trained on the weeks before
   prices a phone a little high (bias +1.4% in the backtest, +2.5% on the first night), which flags a few deals too
   many rather than too few.
