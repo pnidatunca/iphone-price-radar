@@ -1,9 +1,9 @@
 """The tables the price model writes, in the ml and ops schemas (plan 11-13).
 
-The model's jobs create them before they write (price_radar.model.score, .production, .drift), and the transform
-creates them before every dbt build (price_radar.transform.runner), because the marts read them through views (the
-Streamlit app's Deal Radar, Valuation and Model Health pages): a view cannot be built over a table that does not exist
-yet. Every statement is idempotent. This module imports nothing heavy, so the transform needs no model libraries.
+The model's jobs create them before they write (price_radar.model.score, .production, .drift, .labels), and the
+transform creates them before every dbt build (price_radar.transform.runner), because the marts read them through views
+(the Streamlit app's Deal Radar, Valuation and Model Health pages): a view cannot be built over a table that does not
+exist yet. Every statement is idempotent. This module imports nothing heavy, so the transform needs no model libraries.
 """
 
 from __future__ import annotations
@@ -120,7 +120,41 @@ create table if not exists ops.drift_reports (
     primary key (week_end, column_name)
 );
 """
-DDL = SCORES_DDL + VALUATIONS_DDL + VERSIONS_DDL + DRIFT_DDL
+# Hand-labelled deals (plan 11.8, price_radar.model.labels): each week's list of the top deals, one row per offer, with
+# what the scoring said about it and, once checked by hand, its label. Kept for good (no retention rule).
+LABELS_DDL = """
+create schema if not exists ml;
+create table if not exists ml.deal_labels (
+    list_end          date not null,
+    list_start        date not null,
+    rank              integer not null,
+    offer_key         text not null,
+    snapshot_date     date not null,
+    model_version     text not null,
+    model             text not null,
+    storage_gb        integer not null,
+    condition_raw     text not null,
+    price_tl          numeric not null,
+    expected_price_tl numeric not null,
+    low_95_tl         numeric,
+    deal_score        numeric not null,
+    thin_segment      boolean not null,
+    days_flagged      integer not null,
+    last_seen         date,
+    offer_url         text not null,
+    label             text check (label in ('deal', 'not_deal', 'unsure')),
+    reason            text check (
+        reason in ('parse_error', 'defect', 'battery', 'stale_expected', 'other', 'gone', 'unclear')
+    ),
+    note              text,
+    listed_at         timestamptz not null default now(),
+    labeled_at        timestamptz,
+    primary key (list_end, rank),
+    unique (list_end, offer_key),
+    check (reason is null or label is not null)
+);
+"""
+DDL = SCORES_DDL + VALUATIONS_DDL + VERSIONS_DDL + DRIFT_DDL + LABELS_DDL
 
 
 def ensure(conn: Any) -> None:

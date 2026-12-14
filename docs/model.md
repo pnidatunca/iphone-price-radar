@@ -167,6 +167,39 @@ update ml.model_versions set champion = true, promoted_at = now() where version 
 commit;
 ```
 
+## Hand-labelled deals (plan 11.8)
+
+Coverage and error say how well the model prices; they cannot say whether a flagged deal is one a buyer would take.
+Once a week the top 20 deals are checked by hand, and **precision@20** is the share of real deals among them.
+
+1. **Export** (`python -m price_radar.model.labels export`): the deals of the last 7 scored days in `ml.offer_scores`,
+   each offer once, on the day of its highest deal score, ranked by that score. The first 20 are stored in
+   `ml.deal_labels`, with the model version, prices and days flagged, and written to
+   `data/labels/deals_<last day>.csv` for Excel in Turkish (`;`, UTF-8 with a byte-order mark). The week's list is
+   fixed from then on: a later export of the same week writes the stored list with its labels.
+2. **Label** within a day or two, before the listings sell: open each link in the browser, which shows the offer
+   with its seller selected, and type a label and a reason into the file.
+3. **Load** (`python -m price_radar.model.labels load <file>`): the file is checked row by row against the stored
+   list (rank and device) and stored only if every row is right; loading it again changes nothing. It prints
+   precision@20, the reasons of the false alarms and the counts by model.
+
+| Label (in the file) | Code | When |
+|---|---|---|
+| gerçek fırsat | `deal` | The page is the parsed device (model, storage, condition); at the listed price the offer is at least 5% below the median of the other sellers on its page; no disclosed defect or missing part explains the price. |
+| değil | `not_deal` | Not a deal, with one reason: `parse_error` (ayrıştırma: another device), `defect` (kusur: disclosed defect or missing part), `battery` (pil: low battery health), `stale_expected` (piyasa: other sellers ask as little, the expected price lags the market), `other` (diğer, said in the note). |
+| belirsiz | `unsure` | Cannot be told: `gone` (kalkmış: the listing is gone) or `unclear` (yetersiz: too little on the page). |
+
+Precision@20 = real / (real + not): the unsure are left out and reported next to it, the listings gone among them
+(decision of 14.12.2026). A real deal can sell within days, so many listings gone would bias precision downward. When
+the page shows no other seller, the offer is compared with another colour of the same model, storage and condition.
+The false alarms' reasons point at the next feature or rule: many `stale_expected` mean the model lags a falling
+market, many `parse_error` a parser fix.
+
+The list is offer-level: it stays under the git-ignored `data/` (K12), export and load refuse to run on GitHub
+Actions (public logs) and print counts only, and the file has no offer key, seller id or seller name column; its link
+is the one the Deal radar page shows (K22). A note may not hold a link and must not name a seller. `ml.deal_labels`
+is kept for good, and the app reads it only through the weekly figures of `marts.deal_precision`.
+
 ## Results
 
 Data 12.10-3.12.2026, 4 folds: test weeks 6-12.11, 13-19.11, 20-26.11 and 27.11-3.12; 6,262 new pairs in all (backtest
