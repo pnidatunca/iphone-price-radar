@@ -177,13 +177,17 @@ Once a week the top 20 deals are checked one by one, and **precision@20** is the
    `ml.deal_labels`, with the model version, prices and days flagged, and written to
    `data/labels/deals_<last day>.csv` for Excel in Turkish (`;`, UTF-8 with a byte-order mark). The week's list is
    fixed from then on: a later export of the same week writes the stored list with its labels.
-2. **Check** within a day or two, before the listings sell. Each offer's page is opened: does it show the device the
-   offer was parsed as (model, storage, condition), and is the offer still on sale? Its price is compared with the
-   other sellers of the same phone on the day it was flagged, from the stored offers of that day: the other sellers
-   of the same variant, or, when it had none, the other sellers of the same model, storage and condition in other
-   colours (the offer's own seller left out). Getmobil's pages carry no description of a seller's own unit, so a
-   defect can only show in the platform's condition grade, which the model already uses. Each row gets a label, a
-   reason and a note with the evidence (counts and prices, never a seller), and every row is reviewed before loading.
+2. **Check** within a day or two, before the listings sell
+   (`python -m price_radar.model.labels evidence <file>`). Each offer's price is compared with the other sellers of
+   the same phone on the day it was flagged, from the stored offers of that day: the other sellers of the same
+   variant, or, when it had none, the other sellers of the same model, storage and condition in other colours (the
+   offer's own seller left out). Its page is opened once, as the nightly crawl does: does it show the device the
+   offer was parsed as (model, storage, condition), and is the offer still on sale? Getmobil's pages carry no
+   description of a seller's own unit, so a defect can only show in the platform's condition grade, which the model
+   already uses. The command writes a proposed label, reason and note with the evidence (counts and prices, never a
+   seller) into every unlabelled row of the file, by the rules below, and keeps the rows already labelled; every row
+   is reviewed before loading. A page that cannot be read leaves an offer that passed the price check `unsure`,
+   `unclear`.
 3. **Load** (`python -m price_radar.model.labels load <file>`): the file is checked row by row against the stored
    list (rank and device) and stored only if every row is right; loading it again changes nothing. It prints
    precision@20, the reasons of the false alarms and the counts by model.
@@ -202,10 +206,10 @@ the page cannot tell which. A real deal can sell within days, so many listings g
 The false alarms' reasons point at the next feature or rule: many `stale_expected` mean the model lags a falling
 market, many `parse_error` a parser fix.
 
-The list is offer-level: it stays under the git-ignored `data/` (K12), export and load refuse to run on GitHub
-Actions (public logs) and print counts only, and the file has no offer key, seller id or seller name column; its link
-is the one the Deal radar page shows (K22). A note may not hold a link and must not name a seller. `ml.deal_labels`
-is kept for good, and the app reads it only through the weekly figures of `marts.deal_precision`.
+The list is offer-level: it stays under the git-ignored `data/` (K12), export, evidence and load refuse to run on GitHub
+Actions (public logs) and print counts only, and the file has no offer key, seller id or seller name column; its link is
+the one the Deal radar page shows (K22). A note may not hold a link and must not name a seller. `ml.deal_labels` is kept
+for good, and the app reads it only through the weekly figures of `marts.deal_precision`.
 
 ### Weekly results
 

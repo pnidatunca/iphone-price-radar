@@ -5,14 +5,17 @@ from __future__ import annotations
 import csv
 import io
 import os
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import date, timedelta
+from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 import pytest
-from helpers import fresh_database
+from helpers import fresh_database, page
 
+from price_radar.ingest.sources.getmobil import VariantState
 from price_radar.model import labels
 from price_radar.storage.model_tables import SCORES_DDL
 
@@ -266,6 +269,140 @@ def test_an_unlabelled_list_has_no_precision_yet():
     assert "precision@3: not measured yet (no offer decided)." in labels.report(summary)
 
 
+# -- evidence ------------------------------------------------------------------------------------------------------
+
+CHECKED = date(2026, 12, 21)
+
+
+def offer(price: float = 40000.0) -> labels.Listed:
+    """An iPhone Air 256 GB Mükemmel of seller 7001, flagged on END."""
+    return replace(week()[0], price_tl=price)
+
+
+def on_sale(price: int = 39999, *, model: str = "iPhone Air", gb: int = 256, condition: str = "Mükemmel"):
+    return labels.PageCheck(VariantState(model, gb, condition, True, {7001: Decimal(price)}))
+
+
+def test_a_deal_well_below_the_other_sellers_and_still_on_sale_is_real():
+    market = labels.Market((50000.0, 52000.0, 60000.0), same_seller_same_price=2)
+    label, reason, note = labels.propose(offer(), market, on_sale(), CHECKED)
+
+    assert (label, reason) == ("deal", None)
+    assert note == (
+        "İşaretlendiği gün aynı ürünün diğer satıcıları: 3 ilan, ortanca 52000, eşik 49400; fiyat ortancanın %23"
+        " altında. Aynı satıcı 2 renkte daha aynı fiyatta. Sayfa cihazı doğru; ilan kontrolde (21.12) hâlâ satışta"
+        " (39999)."
+    )
+
+
+def test_the_threshold_is_five_percent_below_the_median():
+    market = labels.Market((42000.0,))
+    assert labels.propose(offer(39900), market, on_sale(), CHECKED)[0] == "deal"  # exactly 5% below
+    label, reason, note = labels.propose(offer(39901), market, on_sale(), CHECKED)
+    assert (label, reason) == ("not_deal", "stale_expected")
+    assert "fiyat ortancanın %5 altında" in note
+
+
+def test_an_offer_above_the_median_is_no_deal_even_when_it_is_gone():
+    market = labels.Market((38000.0, 39000.0), other_colours=True)
+    label, reason, note = labels.propose(offer(), market, labels.PageCheck(removed=True), CHECKED)
+
+    assert (label, reason) == ("not_deal", "stale_expected")
+    assert note.startswith("İşaretlendiği gün aynı model/GB/kondisyonun başka renklerinin diğer satıcıları: 2 ilan")
+    assert "fiyat ortancanın %4 üstünde" in note and note.endswith("Sayfa kontrolde (21.12) artık yok.")
+
+
+@pytest.mark.parametrize(
+    ("page", "ending"),
+    [
+        (labels.PageCheck(removed=True), "Sayfa kontrolde (21.12) artık yok."),
+        (
+            labels.PageCheck(VariantState("iPhone Air", 256, "Mükemmel", False, {})),
+            "Sayfa cihazı doğru; kontrolde (21.12) ürün stokta yok.",
+        ),
+        (
+            labels.PageCheck(VariantState("iPhone Air", 256, "Mükemmel", True, {7002: Decimal(45000)})),
+            "Sayfa cihazı doğru; kontrolde (21.12) bu satıcının teklifi yok.",
+        ),
+    ],
+)
+def test_a_real_looking_deal_whose_listing_is_gone_stays_unsure(page, ending):
+    label, reason, note = labels.propose(offer(), labels.Market((50000.0,)), page, CHECKED)
+    assert (label, reason) == ("unsure", "gone") and note.endswith(ending)
+
+
+def test_a_page_showing_another_device_is_a_parse_error():
+    page = on_sale(gb=128)
+    label, reason, note = labels.propose(offer(), labels.Market((50000.0,)), page, CHECKED)
+    assert (label, reason) == ("not_deal", "parse_error")
+    assert note.endswith("Sayfa iPhone Air 128 GB Mükemmel gösteriyor.")
+    # Turkish letters and case do not make a device differ.
+    assert labels.propose(offer(), labels.Market((50000.0,)), on_sale(condition="MÜKEMMEL"), CHECKED)[0] == "deal"
+
+
+def test_without_other_sellers_or_a_readable_page_a_deal_is_unsure():
+    label, reason, note = labels.propose(offer(), labels.Market(), on_sale(), CHECKED)
+    assert (label, reason) == ("unsure", "unclear") and note.startswith("İşaretlendiği gün karşılaştırılacak başka")
+
+    page = labels.PageCheck(problem="FetchFailed")
+    label, reason, note = labels.propose(offer(), labels.Market((50000.0,)), page, CHECKED)
+    assert (label, reason) == ("unsure", "unclear")
+    assert note.endswith("Sayfa kontrolde (21.12) okunamadı (FetchFailed).")
+
+
+def test_a_page_is_read_without_its_seller_and_its_failures_are_named_without_the_link():
+    asked = []
+
+    def fetch(url):
+        asked.append(url)
+        if "900101" in url:
+            return 200, page("getmobil/variant_alternatives.html")
+        if "900102" in url:
+            return 404, ""
+        if "900103" in url:
+            return 200, "<html>no data</html>"
+        raise RuntimeError(f"connection refused for {url}")
+
+    base = "https://getmobil.com/satin-al/apple-iphone-13-128-gb-mavi-{}/?merchantId=7001"
+    checks = [labels.read_page(fetch, base.format(n)) for n in (900101, 900102, 900103, 900104)]
+
+    assert all("merchantId" not in url for url in asked)
+    assert checks[0].state is not None and checks[0].state.prices[7001] == Decimal("24990")
+    assert checks[1] == labels.PageCheck(removed=True)
+    assert checks[2].problem == "sayfa ürün sayfası olarak okunamadı"
+    assert checks[3].problem == "RuntimeError"
+
+
+def test_a_note_stays_short_and_holds_no_link():
+    note = labels.propose(offer(), labels.Market((50000.0,)), on_sale(model="iPhone " * 60), CHECKED)[2]
+    assert len(note) == labels.NOTE_MAX and note.endswith("…")
+    stored_row = replace(week()[0], label="not_deal", reason="parse_error", note=note)
+    assert labels.parse(labels.to_csv([stored_row]))[1] == []
+
+
+def test_proposals_fill_only_the_unlabelled_rows():
+    listed_week = week()
+    rows, problems = labels.parse(filled(labels.to_csv(listed_week), {2: ("değil", "kusur", "ekran çizik")}))
+    assert problems == []
+    found = {1: labels.Market((50000.0,)), 3: labels.Market()}
+    pages = {1: on_sale(), 3: on_sale(model="iPhone 15", gb=128)}
+    out, proposed = labels.proposals(listed_week, rows, found, pages, CHECKED)
+
+    assert proposed == [1, 3]
+    assert [(row.label, row.reason) for row in out] == [
+        ("deal", None),
+        ("not_deal", "defect"),
+        ("not_deal", "parse_error"),
+    ]
+    assert out[1].note == "ekran çizik"
+    summary = labels.evidence_summary(out, proposed, pages)
+    assert summary.splitlines() == [
+        "proposed for 2 rows: 1 gerçek fırsat, 1 değil (ayrıştırma 1).",
+        "pages read 2 of 2.",
+        "1 rows kept as labelled.",
+    ]
+
+
 # -- command line --------------------------------------------------------------------------------------------------
 
 
@@ -274,6 +411,7 @@ def test_the_offer_level_list_is_never_made_on_github_actions(monkeypatch, capsy
     monkeypatch.setattr("price_radar.config.database_url", lambda: pytest.fail("no connection on Actions"))
 
     assert labels.main(["export"]) == 2
+    assert labels.main(["evidence", "data/labels/deals.csv"]) == 2
     assert labels.main(["load", "data/labels/deals.csv"]) == 2
     assert "local machine only" in capsys.readouterr().out
 
@@ -294,7 +432,7 @@ FACT_DDL = """
 create schema if not exists core;
 create table core.fct_offer_daily (
     snapshot_date date, offer_key text, model text, storage_gb integer, condition_raw text, offer_url text,
-    in_stock boolean
+    in_stock boolean, variant_id integer, device_id text, price_tl numeric
 );
 """
 
@@ -425,6 +563,103 @@ def test_a_list_needs_a_scored_day_with_deals():
         )
         with pytest.raises(labels.LabelError, match="no deals on the scored days 13.12–13.12.2026"):
             labels.make_list(conn)
+
+
+@needs_db
+def test_evidence_compares_each_offer_with_its_day_and_fills_the_file(monkeypatch, tmp_path, capsys):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    deals = [  # offer key, model, storage, condition, device, price, deal score
+        ("getmobil:900101:7001", "iPhone 13", 128, "Mükemmel", "13-128", 24990, 0.40),
+        ("getmobil:200:7001", "iPhone 12", 256, "İyi", "12-256", 30000, 0.30),
+        ("getmobil:300:7004", "iPhone 14", 128, "İyi", "14-128", 30000, 0.20),
+        ("getmobil:900102:7001", "iPhone 13", 128, "İyi", "13-128", 30000, 0.10),
+    ]
+    others = [  # offer key, condition, device, price, in stock
+        ("getmobil:900101:7002", "Mükemmel", "13-128", 30000, True),
+        ("getmobil:900101:7003", "Mükemmel", "13-128", 34000, True),
+        ("getmobil:900101:7005", "Mükemmel", "13-128", 20000, False),  # out of stock: left out
+        ("getmobil:900105:7001", "Mükemmel", "13-128", 24990, True),  # the same seller in another colour
+        ("getmobil:201:7005", "İyi", "12-256", 31000, True),  # another colour, the only other seller
+        ("getmobil:201:7001", "İyi", "12-256", 50000, True),  # the same seller in another colour: left out
+        ("getmobil:900102:7002", "İyi", "13-128", 40000, True),
+    ]
+    answers = {
+        "900101": (200, page("getmobil/variant_alternatives.html")),
+        "200": (404, ""),
+        "900102": (200, page("getmobil/variant_out_of_stock.html")),
+    }
+    asked: list[str] = []
+
+    @contextmanager
+    def reader():
+        def fetch(url: str) -> tuple[int, str]:
+            asked.append(url)
+            variant = url.rstrip("/").rsplit("-", 1)[1]
+            if variant in answers:
+                return answers[variant]
+            raise ConnectionError(f"no route to {url}")
+
+        yield fetch
+
+    def link(key: str) -> str:
+        _, variant, vendor = key.split(":")
+        return f"https://getmobil.com/satin-al/apple-iphone-{variant}/?merchantId={vendor}"
+
+    with fresh_database(TEST_URL, "radar_labels_test") as conn:
+        conn.execute(SCORES_DDL)
+        conn.execute(FACT_DDL)
+        with conn.cursor() as cur:
+            for key, model, gb, condition, device, price, score in deals:
+                cur.execute(
+                    "insert into ml.offer_scores (snapshot_date, offer_key, platform, model_version, price_tl,"
+                    " expected_price_tl, low_95_tl, deal_score, is_deal, thin_segment, outlier)"
+                    " values (%s, %s, 'getmobil', 'v1', %s, 40000, 35000, %s, true, false, false)",
+                    (END, key, price, score),
+                )
+                cur.execute(
+                    "insert into core.fct_offer_daily values (%s, %s, %s, %s, %s, %s, true, %s, %s, %s)",
+                    (END, key, model, gb, condition, link(key), int(key.split(":")[1]), device, price),
+                )
+            for key, condition, device, price, in_stock in others:
+                cur.execute(
+                    "insert into core.fct_offer_daily values (%s, %s, 'iPhone', 0, %s, %s, %s, %s, %s, %s)",
+                    (END, key, condition, link(key), in_stock, int(key.split(":")[1]), device, price),
+                )
+        monkeypatch.setenv("NEON_DATABASE_URL", database_of(conn))
+        monkeypatch.setattr(labels, "page_reader", reader)
+        path = tmp_path / "deals.csv"
+        assert labels.main(["export", "--out", str(path)]) == 0
+        capsys.readouterr()
+
+        assert labels.main(["evidence", str(path)]) == 0
+        out = capsys.readouterr().out
+        assert "proposed for 4 rows: 1 gerçek fırsat, 1 değil, 2 belirsiz (piyasa 1, yetersiz 1, kalkmış 1)." in out
+        assert "pages read 2 of 4, 1 gone." in out and "http" not in out and "getmobil:" not in out
+        assert len(asked) == 4 and not any("merchantId" in url for url in asked)
+        rows, problems = labels.read_csv(path)
+        assert problems == []
+        assert [(row.label, row.reason) for row in rows] == [
+            ("deal", None),
+            ("not_deal", "stale_expected"),
+            ("unsure", "unclear"),
+            ("unsure", "gone"),
+        ]
+        when = f"kontrolde ({date.today():%d.%m})"
+        assert [row.note for row in rows] == [
+            "İşaretlendiği gün aynı ürünün diğer satıcıları: 2 ilan, ortanca 32000, eşik 30400; fiyat ortancanın %22"
+            f" altında. Aynı satıcı 1 renkte daha aynı fiyatta. Sayfa cihazı doğru; ilan {when} hâlâ satışta (24990).",
+            "İşaretlendiği gün aynı model/GB/kondisyonun başka renklerinin diğer satıcıları: 1 ilan, ortanca 31000,"
+            f" eşik 29450; fiyat ortancanın %3 altında. Sayfa {when} artık yok.",
+            "İşaretlendiği gün karşılaştırılacak başka satıcı yoktu (ne aynı ürünün ne başka renklerinin)."
+            f" Sayfa {when} okunamadı (ConnectionError).",
+            "İşaretlendiği gün aynı ürünün diğer satıcıları: 1 ilan, ortanca 40000, eşik 38000; fiyat ortancanın %25"
+            f" altında. Sayfa cihazı doğru; {when} ürün stokta yok.",
+        ]
+
+        assert labels.main(["load", str(path)]) == 0
+        assert "precision@4: 50% (1 real deals of 2 decided; 2 unsure, left out)." in capsys.readouterr().out
+        assert labels.main(["evidence", str(path)]) == 0  # every row has a label: no page is opened
+        assert "every row has a label: nothing proposed." in capsys.readouterr().out and len(asked) == 4
 
 
 def test_the_default_file_is_under_the_ignored_data_folder():

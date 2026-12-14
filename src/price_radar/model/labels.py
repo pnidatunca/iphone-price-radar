@@ -1,6 +1,7 @@
 """Labelled deals and precision@20 (plan 11.8): is a deal the model flags really one?
 
     python -m price_radar.model.labels export [--days 7] [--top 20] [--end YYYY-MM-DD] [--out FILE]
+    python -m price_radar.model.labels evidence FILE
     python -m price_radar.model.labels load FILE
     python -m price_radar.model.labels report
 
@@ -11,6 +12,16 @@ the stored list with the labels loaded so far). The list is written to a CSV for
 fields, UTF-8 with a byte-order mark, whole lira and a decimal comma. Its rows carry the offer's device, condition,
 prices, deal score, the day it was flagged and its link, which opens the offer with its seller selected, as the Deal
 radar page does. It has no offer key, seller id or seller name column (K22).
+
+**evidence** proposes a label, reason and note for every row of the file that has no label yet, by the rules below,
+and writes them into the file for the owner to review before loading it. It compares each offer with the other
+sellers' prices of the same phone on the day it was flagged (core.fct_offer_daily: the same variant, else the same
+model, storage and condition in other colours, the offer's own seller left out), then opens the offer's page once,
+as the nightly crawl does (robots.txt, the gap between requests, the honest user agent), to see that it is the device
+it was parsed as and whether the offer is still on sale. A row that has a label keeps it. The note gives the
+evidence in Turkish: the day's offers, their median, the 5% threshold, the offer's gap to the median, the offers of
+the same seller at the same price in other colours, and the page when checked. A page that cannot be read leaves a
+deal belirsiz, yetersiz.
 
 **load** reads the file back as Excel saves it (`;` or `,`, UTF-8 or Windows-1254, ISO or day.month.year dates),
 finds each row in the stored list by its rank, checks that the row names the same device, and stores label, reason
@@ -56,21 +67,27 @@ import argparse
 import csv
 import io
 import os
+import statistics
 import sys
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from price_radar.config import REPO_ROOT
 from price_radar.storage.model_tables import LABELS_DDL
+
+if TYPE_CHECKING:
+    from price_radar.ingest.sources.getmobil import VariantState
 
 LIST_DAYS = 7
 TOP = 20
 DEFAULT_DIR = REPO_ROOT / "data" / "labels"
 NOTE_MAX = 300
+THRESHOLD = 0.95  # a real deal is at least 5% below the other sellers' median (owner's decision, 14.12.2026)
 
 LABELS = {"deal": "gerçek fırsat", "not_deal": "değil", "unsure": "belirsiz"}
 # code: (the label it explains, the word in the file, its meaning in a report)
@@ -559,6 +576,211 @@ def weeks(conn: Any) -> list[date]:
     return [row[0] for row in conn.execute("select distinct list_end from ml.deal_labels order by 1").fetchall()]
 
 
+# -- evidence ------------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Market:
+    """The other sellers' in-stock prices of an offer's phone on the day it was flagged."""
+
+    prices: tuple[float, ...] = ()
+    other_colours: bool = False  # the variant had no other seller: the same model, storage and condition instead
+    same_seller_same_price: int = 0  # the offer's seller at the same price in other colours that day
+
+    @property
+    def median(self) -> float | None:
+        return statistics.median(self.prices) if self.prices else None
+
+
+@dataclass(frozen=True)
+class PageCheck:
+    """The offer's page when checked: what it shows, or that it is gone or could not be read."""
+
+    state: VariantState | None = None
+    removed: bool = False  # the page answers 404 or 410
+    problem: str | None = None  # why it could not be read (no link: the note may not hold one)
+
+
+MARKET_SQL = """
+select l.rank,
+       array(select o.price_tl::float8 from core.fct_offer_daily o
+             where o.snapshot_date = l.snapshot_date and o.variant_id = f.variant_id and o.in_stock
+               and o.offer_key <> l.offer_key
+             order by 1) as same_variant,
+       array(select o.price_tl::float8 from core.fct_offer_daily o
+             where o.snapshot_date = l.snapshot_date and o.device_id = f.device_id
+               and o.condition_raw = l.condition_raw and o.in_stock
+               and split_part(o.offer_key, ':', 3) <> split_part(l.offer_key, ':', 3)
+             order by 1) as other_colours,
+       (select count(*) from core.fct_offer_daily o
+        where o.snapshot_date = l.snapshot_date and o.device_id = f.device_id
+          and o.condition_raw = l.condition_raw and o.in_stock and o.offer_key <> l.offer_key
+          and split_part(o.offer_key, ':', 3) = split_part(l.offer_key, ':', 3)
+          and o.price_tl = l.price_tl) as same_seller_same_price
+from ml.deal_labels l
+left join core.fct_offer_daily f on f.snapshot_date = l.snapshot_date and f.offer_key = l.offer_key
+where l.list_end = %s
+order by l.rank
+"""
+
+
+def markets(conn: Any, list_end: date) -> dict[int, Market]:
+    """The day's market of every offer of a stored list, by rank."""
+    out = {}
+    for rank, same_variant, other_colours, twins in conn.execute(MARKET_SQL, (list_end,)).fetchall():
+        if same_variant:
+            out[rank] = Market(tuple(same_variant), False, twins)
+        else:
+            out[rank] = Market(tuple(other_colours or ()), True, twins)
+    return out
+
+
+def vendor_of(offer_key: str) -> int:
+    return int(offer_key.rsplit(":", 1)[1])
+
+
+def read_page(fetch: Callable[[str], tuple[int, str]], url: str) -> PageCheck:
+    """The variant page of an offer link (without its seller), read with `fetch`, which returns status and text."""
+    from price_radar.ingest.sources import getmobil
+
+    try:
+        status, text = fetch(url.split("?", 1)[0])
+    except Exception as error:  # the crawl's own errors and the network's; named, never with the URL
+        return PageCheck(problem=type(error).__name__)
+    if status in (404, 410):
+        return PageCheck(removed=True)
+    if status != 200:
+        return PageCheck(problem=f"HTTP {status}")
+    try:
+        return PageCheck(state=getmobil.variant_state(text))
+    except getmobil.ParseError:
+        return PageCheck(problem="sayfa ürün sayfası olarak okunamadı")
+
+
+def propose(item: Listed, market: Market, page: PageCheck, checked: date) -> tuple[str, str | None, str]:
+    """A label, reason and note for one offer from its day's market and its page, by the rules of the module."""
+    when = f"kontrolde ({checked:%d.%m})"
+    state = page.state if _readable(page) else None
+    if state is not None and (fold(state.model or ""), state.storage_gb, fold(state.condition or "")) != (
+        fold(item.model),
+        item.storage_gb,
+        fold(item.condition_raw),
+    ):
+        shown = f"Sayfa {state.model} {state.storage_gb} GB {state.condition} gösteriyor."
+        return "not_deal", "parse_error", _note(_market_text(item, market), shown)
+    median = market.median
+    if median is None:
+        text = "İşaretlendiği gün karşılaştırılacak başka satıcı yoktu (ne aynı ürünün ne başka renklerinin)."
+        return "unsure", "unclear", _note(text, _page_text(page, item, when))
+    if item.price_tl > THRESHOLD * median:
+        return "not_deal", "stale_expected", _note(_market_text(item, market), _page_text(page, item, when))
+    if page.removed:
+        return "unsure", "gone", _note(_market_text(item, market), _page_text(page, item, when))
+    if state is None:
+        return "unsure", "unclear", _note(_market_text(item, market), _page_text(page, item, when))
+    if not state.in_stock or vendor_of(item.offer_key) not in state.prices:
+        return "unsure", "gone", _note(_market_text(item, market), _page_text(page, item, when))
+    return "deal", None, _note(_market_text(item, market), _page_text(page, item, when))
+
+
+def _readable(page: PageCheck) -> bool:
+    """The page names the device it sells."""
+    state = page.state
+    return state is not None and None not in (state.model, state.storage_gb, state.condition)
+
+
+def _market_text(item: Listed, market: Market) -> str:
+    median = market.median
+    if median is None:
+        return "İşaretlendiği gün karşılaştırılacak başka satıcı yoktu."
+    basis = "aynı model/GB/kondisyonun başka renklerinin" if market.other_colours else "aynı ürünün"
+    gap = 1 - item.price_tl / median
+    side = f"%{100 * gap:.0f} altında" if gap >= 0 else f"%{-100 * gap:.0f} üstünde"
+    text = (
+        f"İşaretlendiği gün {basis} diğer satıcıları: {len(market.prices)} ilan, ortanca {median:.0f},"
+        f" eşik {THRESHOLD * median:.0f}; fiyat ortancanın {side}."
+    )
+    if market.same_seller_same_price:
+        text += f" Aynı satıcı {market.same_seller_same_price} renkte daha aynı fiyatta."
+    return text
+
+
+def _page_text(page: PageCheck, item: Listed, when: str) -> str:
+    if page.removed:
+        return f"Sayfa {when} artık yok."
+    state = page.state
+    if state is None or not _readable(page):
+        return f"Sayfa {when} okunamadı ({page.problem or 'cihaz bilgisi yok'})."
+    if not state.in_stock:
+        return f"Sayfa cihazı doğru; {when} ürün stokta yok."
+    now = state.prices.get(vendor_of(item.offer_key))
+    if now is None:
+        return f"Sayfa cihazı doğru; {when} bu satıcının teklifi yok."
+    return f"Sayfa cihazı doğru; ilan {when} hâlâ satışta ({now:.0f})."
+
+
+def _note(*parts: str) -> str:
+    note = " ".join(part for part in parts if part)
+    return note if len(note) <= NOTE_MAX else note[: NOTE_MAX - 1] + "…"
+
+
+def proposals(
+    listed: Sequence[Listed],
+    rows: Sequence[Row],
+    found: Mapping[int, Market],
+    pages: Mapping[int, PageCheck],
+    checked: date,
+) -> tuple[list[Listed], list[int]]:
+    """The list with the file's labels, and a proposal for every row the file leaves unlabelled; the ranks proposed."""
+    by_rank = {row.rank: row for row in rows}
+    out, proposed = [], []
+    for item in listed:
+        row = by_rank[item.rank]
+        if row.label:
+            out.append(replace(item, label=row.label, reason=row.reason, note=row.note))
+            continue
+        label, reason, note = propose(item, found.get(item.rank, Market()), pages.get(item.rank, PageCheck()), checked)
+        out.append(replace(item, label=label, reason=reason, note=note))
+        proposed.append(item.rank)
+    return out, proposed
+
+
+@contextmanager
+def page_reader() -> Iterator[Callable[[str], tuple[int, str]]]:
+    """Getmobil pages through the crawler's polite client and settings."""
+    from price_radar.config import load_settings
+    from price_radar.ingest.http_client import PoliteClient
+    from price_radar.ingest.sources import getmobil
+
+    with PoliteClient(getmobil.BASE_URL, load_settings().crawler.policy()) as client:
+
+        def fetch(url: str) -> tuple[int, str]:
+            response = client.get(url)
+            return response.status_code, response.text
+
+        yield fetch
+
+
+def evidence_summary(rows: Sequence[Listed], proposed: Sequence[int], pages: Mapping[int, PageCheck]) -> str:
+    """What was proposed, counts only."""
+    chosen = [row for row in rows if row.rank in set(proposed)]
+    if not chosen:
+        return "every row has a label: nothing proposed."
+    counts = Counter(row.label for row in chosen)
+    reasons = Counter(row.reason for row in chosen if row.reason)
+    parts = [f"{counts[code]} {word}" for code, word in LABELS.items() if counts[code]]
+    given = ", ".join(f"{REASONS[code][1]} {n}" for code, n in reasons.most_common())
+    read = sum(1 for rank in proposed if pages.get(rank, PageCheck()).state is not None)
+    gone = sum(1 for rank in proposed if pages.get(rank, PageCheck()).removed)
+    lines = [
+        f"proposed for {len(chosen)} rows: {', '.join(parts)}" + (f" ({given})" if given else "") + ".",
+        f"pages read {read} of {len(chosen)}" + (f", {gone} gone" if gone else "") + ".",
+    ]
+    if len(chosen) < len(rows):
+        lines.append(f"{len(rows) - len(chosen)} rows kept as labelled.")
+    return "\n".join(lines)
+
+
 # -- command line --------------------------------------------------------------------------------------------------
 
 
@@ -572,16 +794,18 @@ def main(argv: Iterable[str] | None = None) -> int:
     export.add_argument("--top", type=int, default=TOP, help="offers in the list")
     export.add_argument("--end", type=date.fromisoformat, help="the week's last day (default: the latest scored)")
     export.add_argument("--out", type=Path, help="the CSV (default: data/labels/deals_<last day>.csv)")
+    evidence = commands.add_parser("evidence", help="propose labels for the unlabelled rows of a list file")
+    evidence.add_argument("file", type=Path)
     load = commands.add_parser("load", help="store the labels of a filled-in list and print precision@20")
     load.add_argument("file", type=Path)
     commands.add_parser("report", help="print precision@20 of every stored week")
     args = parser.parse_args(list(argv) if argv is not None else None)
 
-    if args.command in ("export", "load") and os.environ.get("GITHUB_ACTIONS") == "true":
-        print("the list is offer-level: export and load run on a local machine only (workflow logs are public)")
+    if args.command != "report" and os.environ.get("GITHUB_ACTIONS") == "true":
+        print("the list is offer-level: export, evidence and load run on a local machine only (logs are public)")
         return 2
     rows: list[Row] = []
-    if args.command == "load":
+    if args.command in ("evidence", "load"):
         if not args.file.exists():
             print(f"no file {args.file}")
             return 2
@@ -606,6 +830,25 @@ def main(argv: Iterable[str] | None = None) -> int:
                     f"{'stored before' if before else 'stored'}: the list of {listed[0].list_start:%d.%m}–"
                     f"{listed[0].list_end:%d.%m.%Y}, {len(listed)} offers ({done} labelled), written to {out}"
                 )
+            elif args.command == "evidence":
+                conn.execute(LABELS_DDL)
+                listed = stored(conn, rows[0].list_end)
+                problems = check(rows, listed)
+                if problems:
+                    print("nothing proposed:\n" + "\n".join(f"- {p}" for p in problems))
+                    return 1
+                found = markets(conn, rows[0].list_end)
+                open_rows = {row.rank for row in rows if not row.label}
+                pages: dict[int, PageCheck] = {}
+                if open_rows:
+                    with page_reader() as fetch:
+                        for item in listed:
+                            if item.rank in open_rows:
+                                pages[item.rank] = read_page(fetch, item.offer_url)
+                proposed_list, proposed = proposals(listed, rows, found, pages, date.today())
+                write_csv(proposed_list, args.file)
+                print(evidence_summary(proposed_list, proposed, pages))
+                print(f"written to {args.file}: review the proposals in it, then load it.")
             elif args.command == "load":
                 conn.execute(LABELS_DDL)
                 listed = stored(conn, rows[0].list_end)

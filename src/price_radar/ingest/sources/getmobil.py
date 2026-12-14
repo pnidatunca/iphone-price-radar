@@ -32,6 +32,7 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 
 from pydantic import ValidationError
@@ -227,12 +228,7 @@ def parse_variant_page(html: str, url: str, *, fetched_at: datetime, snapshot_da
     ``url`` is the page's final URL (after redirects); without its query it becomes the product URL of the offers.
     """
     flight = _flight(html)
-    view = next(
-        (d["view"] for d in flight.find_dicts("view") if isinstance(d["view"], dict) and "conditionGroup" in d["view"]),
-        None,
-    )
-    if view is None:
-        raise ParseError("no variant view (view.conditionGroup) in the page; not a variant page?")
+    view = _variant_view(flight)
     warnings: list[str] = []
     cart, price, stock = (_variant_block(flight, view, key, warnings) for key in ("cartInfo", "priceInfo", "stockInfo"))
     if cart is None or price is None or stock is None:
@@ -314,6 +310,48 @@ def parse_variant_page(html: str, url: str, *, fetched_at: datetime, snapshot_da
         tuple(build.rejected),
         tuple(warnings),
         tuple(build.list_problems),
+    )
+
+
+@dataclass(frozen=True)
+class VariantState:
+    """A variant page as a person sees it now: the phone it sells, whether it is on sale and the price of every seller
+    with stock, by seller id (none when the page is out of stock). The deal check of price_radar.model.labels reads it.
+    """
+
+    model: str | None
+    storage_gb: int | None
+    condition: str | None
+    in_stock: bool
+    prices: dict[int, Decimal]
+
+
+def variant_state(html: str) -> VariantState:
+    """What a variant page shows, in stock or not. Raises ParseError for a page that is not a variant page."""
+    flight = _flight(html)
+    view = _variant_view(flight)
+    warnings: list[str] = []
+    cart, price, stock = (_variant_block(flight, view, key, warnings) for key in ("cartInfo", "priceInfo", "stockInfo"))
+    in_stock = stock is not None and stock.get("inStock") is True and (as_int(stock.get("count")) or 0) > 0
+    prices: dict[int, Decimal] = {}
+    if in_stock and cart is not None and price is not None:
+        vendor, main = as_int(cart.get("vendorId")), as_decimal(price.get("main"))
+        if vendor is not None and main is not None:
+            prices[vendor] = main
+        alternatives = flight.first_value("alternativeSellersData")
+        sellers = alternatives.get("sellers") if isinstance(alternatives, dict) else None
+        for entry in sellers if isinstance(sellers, list) else []:
+            if not isinstance(entry, dict) or (as_int(entry.get("stock")) or 0) < 1:
+                continue
+            vendor, paid = as_int(entry.get("vendorId")), as_decimal(entry.get("price"))
+            if vendor is not None and paid is not None:
+                prices.setdefault(vendor, paid)
+    return VariantState(
+        model=canonical_model(view.get("titleBase")),
+        storage_gb=storage_gb(view.get("storage")),
+        condition=clean_text(view.get("condition")) or None,
+        in_stock=in_stock,
+        prices=prices,
     )
 
 
@@ -581,6 +619,16 @@ def _flight(html: str) -> Flight:
         return Flight.from_html(html)
     except FlightError as err:
         raise ParseError(str(err)) from err
+
+
+def _variant_view(flight: Flight) -> dict[str, Any]:
+    view = next(
+        (d["view"] for d in flight.find_dicts("view") if isinstance(d["view"], dict) and "conditionGroup" in d["view"]),
+        None,
+    )
+    if view is None:
+        raise ParseError("no variant view (view.conditionGroup) in the page; not a variant page?")
+    return view
 
 
 def _variant_block(flight: Flight, view: dict[str, Any], key: str, warnings: list[str]) -> dict[str, Any] | None:

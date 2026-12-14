@@ -61,6 +61,22 @@ def test_out_of_stock_page_yields_no_offer_despite_its_price():
     assert result.offers == ()
 
 
+def test_the_page_state_names_the_device_and_every_seller_with_stock():
+    state = getmobil.variant_state(page("getmobil/variant_alternatives.html"))
+    assert (state.model, state.storage_gb, state.condition, state.in_stock) == ("iPhone 13", 128, "Mükemmel", True)
+    offers = parse("variant_alternatives.html").offers
+    assert state.prices == {o.seller_id: o.price_tl for o in offers if o.in_stock}
+    assert state.prices[7001] == Decimal("24990")
+
+
+def test_the_state_of_an_out_of_stock_page_has_its_device_and_no_price():
+    state = getmobil.variant_state(page("getmobil/variant_out_of_stock.html"))
+    assert (state.model, state.storage_gb, state.condition, state.in_stock) == ("iPhone 13", 128, "İyi", False)
+    assert state.prices == {}
+    with pytest.raises(getmobil.ParseError):
+        getmobil.variant_state("<html>404</html>")
+
+
 def test_esim_variant_is_marked():
     url = f"{BASE}{CATALOG}/iphone-14-pro/apple-iphone-14-pro-256-gb-gumus-900103/"
     result = parse("variant_esim.html", url)
