@@ -42,6 +42,9 @@ Reasons:
 
 Precision@20 is the share of real deals among the decided ones: real / (real + not), the unsure left out and reported
 next to it (owner's decision, 14.12.2026). A real deal may sell within days, so the listings gone are counted too.
+When the offer is gone but its page still lists other sellers, the 5% rule is checked at the listed price: an offer
+that was not 5% below their median was no deal (değil, piyasa); one that was stays belirsiz, kalkmış, since its
+defects cannot be checked any more (owner's decision, 14.12.2026).
 
 Privacy (K12, K22): the file is offer-level and stays under the git-ignored `data/`; export and load refuse to run on
 GitHub Actions, whose logs are public, and print counts only. A note may not hold a link, and must not name a seller.

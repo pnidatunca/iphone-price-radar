@@ -190,8 +190,12 @@ Once a week the top 20 deals are checked by hand, and **precision@20** is the sh
 | belirsiz | `unsure` | Cannot be told: `gone` (kalkmış: the listing is gone) or `unclear` (yetersiz: too little on the page). |
 
 Precision@20 = real / (real + not): the unsure are left out and reported next to it, the listings gone among them
-(decision of 14.12.2026). A real deal can sell within days, so many listings gone would bias precision downward. When
-the page shows no other seller, the offer is compared with another colour of the same model, storage and condition.
+(decision of 14.12.2026). A real deal can sell within days, so many listings gone would bias precision downward.
+To keep the gone ones decidable where possible, the 5% rule is still checked when the offer is gone but its page lists
+other sellers: an offer that was not at least 5% below their median at the listed price was no deal (`not_deal`,
+`stale_expected`); one that was stays `unsure`, `gone`, since its defects can no longer be checked (decision of
+14.12.2026). When the page shows no other seller, the offer is compared with another colour of the same model, storage
+and condition.
 The false alarms' reasons point at the next feature or rule: many `stale_expected` mean the model lags a falling
 market, many `parse_error` a parser fix.
 
