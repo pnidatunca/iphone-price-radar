@@ -1,56 +1,56 @@
 # Weekly model report
 
-Written by the weekly-retrain workflow on 15.12.2026. Aggregates only; see docs/model.md.
+Written by the weekly-retrain workflow on 21.12.2026. Aggregates only; see docs/model.md.
 
 ## Weekly training (M2-ns)
 
-Challenger 20261215-035950: trained on 14,132 pairs first seen 12.10–07.12, tested on 1,352 pairs first seen 09.12–15.12.2026.
+Challenger 20261221-170811: trained on 15,446 pairs first seen 12.10–14.12, tested on 1,307 pairs first seen 15.12–21.12.2026.
 
 | Model | MAPE | MdAPE | MAE (TL) | Bias | 80% coverage | 95% coverage | Deals |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| challenger 20261215-035950 | 7.2% | 5.5% | 4,467 | -0.5% | 72.7% | 91.6% | 24 |
-| champion 20261207-081658 | 8.2% | 6.9% | 4,815 | +0.8% | 71.0% | 90.6% | 60 |
+| challenger 20261221-170811 | 6.8% | 5.3% | 4,361 | +0.3% | 78.2% | 95.9% | 14 |
+| champion 20261207-081658 | 7.6% | 6.3% | 4,677 | +0.4% | 69.5% | 91.7% | 49 |
 
-M2 (with the seller, analysis only) on the same week: MAPE 5.3%.
+M2 (with the seller, analysis only) on the same week: MAPE 5.0%.
 
-**Decision: kept.** MAPE 7.20% against the champion's 8.19% (needs 8.03%); 95% coverage 91.6%; kept the champion: 95% coverage 91.6% outside 92-97%.
-MLflow run `28c2caeff21c48c382462e74f010c499`.
+**Decision: promoted.** MAPE 6.78% against the champion's 7.62% (needs 7.46%); 95% coverage 95.9%.
+MLflow run `52e52da9ec1f4b2881e5682a33234c59`.
 
 ## What drives the challenger's prices (SHAP)
 
-On the test week's 1,352 pairs; against a typical phone (the model's base price, $1,129), the mean size of each effect, up or down. Generation, series, launch price and age share what follows from which phone it is.
+On the test week's 1,307 pairs; against a typical phone (the model's base price, $1,120), the mean size of each effect, up or down. Generation, series, launch price and age share what follows from which phone it is.
 
 | Feature | Mean effect |
 |---|---:|
-| age | 57.2% |
-| series | 10.1% |
+| age | 51.3% |
+| series | 10.6% |
 | US launch price | 10.1% |
 | generation | 2.6% |
 | condition | 2.3% |
-| storage | 1.1% |
+| storage | 1.0% |
 | SIM | 0.2% |
 
-- **By group:** the phone (generation, series, launch price, age) 58.6%, condition 2.3%, storage 1.1%, SIM 0.2%, colour 0.0%.
-- **By condition** (mean effect, pairs): Premium+ +1.9% (599), Mükemmel +0.6% (500), Premium -2.8% (97), Çok İyi -3.9% (2), İyi -8.2% (154).
-- **By series** (mean effect, pairs): Pro Max series +9.6% (397), Pro series +5.9% (326), standard series -10.4% (427), mini series -10.8% (41), Plus series -12.1% (118), Air series -13.5% (15), SE series -15.5% (10), e series -22.7% (18).
-- **By storage** (mean effect, pairs): 2048 GB +4.0% (3), 1024 GB +1.9% (66), 512 GB +1.1% (122), 256 GB +1.0% (498), 128 GB +0.1% (569), 64 GB -4.3% (94).
-- **By SIM** (mean effect, pairs): physical SIM +0.1% (1,335), eSIM only -6.0% (17).
+- **By group:** the phone (generation, series, launch price, age) 54.9%, condition 2.3%, storage 1.0%, SIM 0.2%, colour 0.0%.
+- **By condition** (mean effect, pairs): Premium+ +2.2% (583), Mükemmel +0.5% (537), Premium -2.8% (75), İyi -9.2% (112).
+- **By series** (mean effect, pairs): Pro Max series +9.6% (416), Pro series +6.4% (265), standard series -10.8% (451), Plus series -11.6% (98), mini series -11.7% (25), Air series -13.1% (18), SE series -18.3% (24), e series -25.1% (10).
+- **By storage** (mean effect, pairs): 1024 GB +1.9% (36), 512 GB +1.1% (152), 256 GB +1.0% (525), 128 GB 0.0% (512), 64 GB -4.0% (82).
+- **By SIM** (mean effect, pairs): physical SIM +0.1% (1,294), eSIM only -5.2% (13).
 
 ## Drift (PSI)
 
-Pairs first seen 09.12–15.12.2026 (1,352) against the four weeks before, 11.11–08.12 (6,221); predictions of the champion 20261207-081658. Above 0.2 is drift, 0.1–0.2 moderate.
+Pairs first seen 15.12–21.12.2026 (1,307) against the four weeks before, 17.11–14.12 (6,116); predictions of the champion 20261221-170811. Above 0.2 is drift, 0.1–0.2 moderate.
 
 | Column | PSI | Status | Largest change |
 |---|---:|---|---|
-| color | 0.073 | stable | Beyaz Titanyum: 2.9% → 1.6% |
-| price_usd | 0.051 | stable | 1,058–1,186: 10.0% → 6.5% |
-| predicted_usd | 0.043 | stable | 494.7–703.2: 10.0% → 15.2% |
-| generation | 0.041 | stable | 14: 22.3% → 17.2% |
-| age_years | 0.041 | stable | 4–5 years: 22.8% → 17.5% |
-| us_launch_price_usd | 0.041 | stable | 1,199–1,399: 19.5% → 14.4% |
-| storage_gb | 0.028 | stable | 64: 4.8% → 7.0% |
-| series | 0.027 | stable | Air: 2.2% → 1.1% |
-| condition_raw | 0.027 | stable | İyi: 7.9% → 11.4% |
-| sim_type | 0.000 | stable | esim: 1.5% → 1.3% |
+| color | 0.095 | stable | Alp Yeşili: 0.8% → 0.1% |
+| predicted_usd | 0.045 | stable | 880.9–1,013: 9.5% → 5.9% |
+| series | 0.026 | stable | SE: 0.6% → 1.8% |
+| age_years | 0.022 | stable | 8–9 years: 0.5% → 1.2% |
+| price_usd | 0.021 | stable | 1,168–1,304: 9.9% → 12.7% |
+| condition_raw | 0.016 | stable | Premium: 8.8% → 5.7% |
+| storage_gb | 0.015 | stable | 1024: 4.3% → 2.8% |
+| generation | 0.013 | stable | 10: 0.5% → 1.2% |
+| us_launch_price_usd | 0.011 | stable | < 799: 6.5% → 8.3% |
+| sim_type | 0.001 | stable | esim: 1.4% → 1.0% |
 
-Added to MLflow run `28c2caeff21c48c382462e74f010c499`.
+Added to MLflow run `52e52da9ec1f4b2881e5682a33234c59`.
