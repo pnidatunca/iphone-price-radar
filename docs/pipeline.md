@@ -150,7 +150,7 @@ alerts: a rising error on new prices, an unusual number of deals and drift.
 
 | Workflow | When (Turkey time) | What |
 |---|---|---|
-| `daily-pipeline` | daily 04:47, fallback 08:47 | crawl, load, dbt build, retention report, scoring, health check |
+| `daily-pipeline` | daily 04:47, fallback 08:47 | crawl, load, dbt build, scoring, retention, health check |
 | `fx-rates` | daily 06:13 | TCMB bulletins |
 | `weekly-archive` | Mondays 06:37 | Parquet archive of the complete weeks |
 | `ref-devices` | Mondays 07:07, and when the seed changes | device reference load and check |
