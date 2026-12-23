@@ -12,7 +12,7 @@ and transform them. Figures as of 9.12.2026.
 | Unit | One offer (a variant sold by one seller) on one day it is in stock |
 | Scope | iPhone X and newer; iPhone 8, 8 Plus and the first SE are left out (K21) |
 | Period | Daily from 12.10.2026; one day missing (below) |
-| Size | About 1,500–1,900 offers a day. 12.10–4.12.2026: 5,919 offers, 13,454 offer-price pairs, 352 sellers, 104 models and storage sizes |
+| Size | About 1,500–1,950 offers a day. 12.10–23.12.2026 (72 days, no data on 8.12): 6,952 offers, 17,219 offer-price pairs, 363 sellers, 105 models and storage sizes |
 | Storage | Neon PostgreSQL (`raw`, `ref`, `ops`, `core`, `marts`, `ml` schemas); every complete week also as Parquet in a private DagsHub repository |
 | Published | Aggregates only: the Streamlit app, the reports, the dbt documentation (no rows). Offer-level data stay private |
 
@@ -79,7 +79,7 @@ on the day, the segment (model + storage + condition) and the price in dollars. 
 - **Device reference.** `dbt/seeds/devices.csv` gives a source for each row; a model on sale without a row fails the
   weekly check.
 - **Outliers for the model:** a price below 0.1 or above 5 times the launch price, or below half or above twice the
-  day's segment median. Two offer-price pairs of 13,454 in 12.10–4.12.2026.
+  day's segment median. Five offer-price pairs of 17,219 in 12.10–23.12.2026.
 
 ## Privacy
 

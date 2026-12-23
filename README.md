@@ -18,7 +18,7 @@ It runs at no cost: GitHub Actions, Neon's free PostgreSQL, DagsHub and Streamli
 
 | | |
 |---|---|
-| Data | One row per offer and day: about 1,800 offers a day in December 2026; 352 sellers and 104 models and storage sizes seen from 12.10 to 4.12.2026 ([data card](docs/data_card.md)) |
+| Data | One row per offer and day: about 1,800 offers a day in December 2026; 363 sellers and 105 models and storage sizes seen from 12.10 to 23.12.2026 ([data card](docs/data_card.md)) |
 | Model | LightGBM with monotonic constraints and conformal intervals (M2-ns). On new prices it misses by 6.9% on average against 7.8% for segment medians; its 95% interval covered 92-96% of them every test week ([model card](docs/model_card.md)) |
 | Deals | An offer below the 95% interval and at least 8% below the expected price, with the model's reasons (SHAP) |
 | Operations | 15 GitHub Actions workflows; over 600 tests; dbt tests on every build; a weekly Parquet archive and a tested restore |
