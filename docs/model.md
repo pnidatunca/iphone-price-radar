@@ -216,6 +216,9 @@ for good, and the app reads it only through the weekly figures of `marts.deal_pr
 | Week (scored days) | Model | Listed | Real | Not | Unsure | Precision@20 |
 |---|---|---|---|---|---|---|
 | 7-13.12.2026 (6 days, no data on 8.12) | 20261207-081658 | 20 | 11 | 0 | 9 (all gone) | 100% (11 of 11) |
+| 17-23.12.2026 (7 days) | 20261207-081658 (18), 20261221-170811 (2) | 20 | 5 | 2 | 13 (8 gone, 5 no other seller) | 71% (5 of 7) |
+
+Both weeks together: 16 real deals of 18 decided, 89% (95% interval 65-99%).
 
 The first week, checked on 14.12.2026:
 
@@ -236,6 +239,27 @@ The first week, checked on 14.12.2026:
   and were compared with other colours.
 - By model: iPhone 12 9 listed (5 real, 4 gone), iPhone 13 4 (4 real), iPhone 14 Plus 4 (2 real, 2 gone), iPhone Air
   3 (3 gone).
+
+The second week, checked on 23.12.2026 (the third, 14-20.12, was not listed):
+
+- **The first false alarms: iPhone SE (2022) 128 GB Mükemmel.** Two offers flagged on 21.12 at 17,249 and 17,849 TL
+  against an expected 22,183 TL were each other's only comparison, 3% apart, so neither was 5% below the other
+  seller: the expected price stood above what the market asked (`stale_expected`). The SE series is small (24 of the
+  1,307 pairs first seen 15-21.12), so the model has little to set its level from.
+- **Precision 71% (5 of 7).** With seven decided offers the 95% interval is 29-96%: the week alone says little, both
+  weeks together say 89% (16 of 18).
+- **More offers could not be decided.** Eight were gone when checked (four of them iPhone 13 128 GB İyi offers of one
+  seller, 35-37% below the others), and five had no other seller of the same model, storage and condition on their
+  day: an iPhone SE (2020) 256 GB İyi and an iPhone 15 Pro Max 1 TB İyi, both thin segments, and three iPhone 12
+  128 GB İyi offers of one seller in three colours.
+- **The list is less one seller's.** 13 of the 20 were the platform's own stock (17 the first week), and the 20 came
+  from seven sellers (three). Four of the five real deals were the platform's (an iPhone 13 128 GB İyi and an
+  iPhone 12 64 GB İyi in three colours, 20-39% below the other sellers); the fifth was an iPhone XR 64 GB Mükemmel,
+  16% below.
+- **Two champions.** 18 offers were flagged by 20261207-081658 on 17-21.12 (both false alarms among them), two by
+  20261221-170811 on 23.12 (one real, one gone): too few to compare the two.
+- By model: iPhone 12 8 listed (3 real, 5 unsure), iPhone 13 5 (1 real, 4 unsure), iPhone SE (2022) 2 (2 not),
+  iPhone XR 1 (real), iPhone 14 Plus, 15 Pro, 15 Pro Max and SE (2020) 1 each (unsure).
 
 ## Results
 

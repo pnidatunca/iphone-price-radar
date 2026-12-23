@@ -42,9 +42,9 @@ The [data card](data_card.md) describes the data in full: collection, fields, ga
   median) are left out of training and testing.
 - Device facts (generation, series, release date, US launch price) come from a seed with a source for every row
   (`dbt/seeds/devices.csv`).
-- **What the data look like** ([EDA notebook](../notebooks/eda.ipynb), 12.10-23.12.2026, no data on 8.12): 17,219
-  pairs of 6,952 offers, 105 devices and 363 sellers; no missing value in the features; 5 outliers. The device explains 96% of the
-  variance of the log price, and the seller more than half of what the device, condition and week leave.
+- **What the data look like** ([EDA notebook](../notebooks/eda.ipynb), 12.10-23.12.2026, no data on 8.12): 17,219 pairs
+  of 6,952 offers, 105 devices and 363 sellers; no missing value in the features; 5 outliers. The device explains 96% of
+  the variance of the log price, and the seller more than half of what the device, condition and week leave.
 
 ## Evaluation
 
@@ -80,10 +80,12 @@ In production:
   offers; the champion before it gave 7.8%, +3.4%, 90% and 22 deals.
 - **Drift** (15-21.12 against the four weeks before): every feature, the price and the prediction stable, largest PSI
   0.095 (colour, which the model leaves out); 0.045 for the prediction.
-- **Precision@20** of the deal list (plan 11.8), first week 7-13.12 (20 offers): **100%**, all 11 decided offers
-  real deals: the page showed the parsed phone, priced 8-52% below the other sellers of the same phone that day. Nine
-  listings were gone when checked and are left out. With 11 offers the 95% interval starts at 72%
-  ([docs/model.md](model.md#labelled-deals-plan-118)).
+- **Precision@20** of the deal list (plan 11.8): **100%** in the first checked week (7-13.12, 11 of 11 decided offers
+  real deals) and **71%** in the second (17-23.12, 5 of 7); together 16 of 18, 89% (95% interval 65-99%). A real deal
+  showed the parsed phone on its page, priced at least 5% below the other sellers of the same phone that day (8-52%
+  in the first week, 16-39% in the second). Both false alarms were iPhone SE (2022) offers whose expected price stood
+  above what the other seller asked. Listings gone when checked, and offers with no other seller to compare with, are
+  left out: 9 and 13 a week ([docs/model.md](model.md#labelled-deals-plan-118)).
 
 ## What drives the price
 
@@ -126,7 +128,11 @@ and MLflow get these figures for every challenger.
   when checked, so this stays open; such a deal deserves a second look.
 - **The deal list follows a few sellers' prices.** The model leaves the seller out (K16), so a seller who prices a
   whole line low fills the list: 17 of the first checked week's top 20 were the platform's own stock, the same phone
-  in several colours. Those deals were real, but they are one seller's price lines rather than 20 separate bargains.
+  in several colours, and 13 of the second's. Those deals were real, but they are one seller's price lines rather than
+  20 separate bargains.
+- **Small series are priced from little.** The iPhone SE (2022) 128 GB Mükemmel was expected at 22,183 TL while its
+  two sellers asked 17,249 and 17,849 TL on 21.12: the two false alarms of the second checked week. The SE series had
+  24 of the 1,307 pairs first seen 15-21.12; a deal on an SE or e model deserves a second look.
 - **Prices drift down.** The price index fell about 3% a month in November 2026; a model trained on the weeks before
   prices a phone a little high (bias +1.4% in the backtest, +2.5% on the first night), which flags a few deals too
   many rather than too few.
